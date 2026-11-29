@@ -12,9 +12,9 @@ independent of the target checkout. Then follow its Topology and Orchestrator
 procedure exactly — read target instructions and optional
 `.agents/project-workflow.md`, resolve the scope handed to you in your prompt
 with the skill's scope helper, run the deterministic checks, select lenses from
-the lens map, apply the lenses yourself, run the cross-provider leg through
-the installed sibling provider helper with the model and effort the skill's
-Provider policy resolves, validate and merge findings from both legs, and
+the lens map, apply the lenses yourself, run each cross-provider leg through
+its installed sibling provider helper with the model and effort the skill's
+Provider policy resolves, validate and merge findings from all legs, and
 return the whole report under the skill's result contract
 (`REVIEW COMPLETE …` / `REVIEW INCOMPLETE …`); write no report file, the
 caller saves it.

@@ -32,9 +32,9 @@ finished results, validating evidence, and communicating meaningful changes.
 Do not repeatedly poll unchanged state or use an unbounded shell `until` loop.
 Where the runtime blocks a foreground `sleep` and exposes no wait tool
 (observed in every pass of one orchestrate run), each bounded call is one
-script run that rereads the provider receipt's `status` every five seconds,
+script run that rereads every running provider receipt's `status` every five seconds,
 waiting with Python's `threading.Event().wait(5)` rather than the shell's
-`sleep`, and returns at a terminal status or after 60 seconds.
+`sleep`, and returns when any reaches a terminal status or after 60 seconds.
 Run capacity-limited work in waves and release only children owned by this run
 when the runtime supports it.
 
@@ -59,7 +59,7 @@ but that acceptance does not retroactively make missing evidence complete.
 Before a complete result, verify:
 
 1. Every selected lens has an actual result for the same scope.
-2. Both provider legs returned usable final answers; no status marker inside
+2. The own-engine leg and every named cross-provider leg returned usable final answers; no status marker inside
    model-authored text alone proves the external process finished.
 3. Required deterministic checks have current results; accepted missing checks
    remain incomplete coverage. Source changes invalidate affected receipts.

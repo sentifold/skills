@@ -329,6 +329,81 @@ class WorkflowPackageTests(unittest.TestCase):
         for text in (PROFILE_TEMPLATE.read_text(), (ROOT / "examples/project-workflow.md").read_text()):
             self.assertIn("Counterpart for a Claude Code driver:", text)
 
+    def test_one_engine_writes_and_the_review_engines_review(self):
+        def flat(path):
+            return " ".join((ROOT / path).read_text().split())
+        texts = {name: flat(f"skills/{name}/SKILL.md")
+                 for name in ("orchestrate", "delegate", "review-agent", "cross-review")}
+        for name, text in texts.items():
+            with self.subTest(skill=name):
+                self.assertIn("review engine", text)
+                self.assertRegex(text, r"counterpart(\*\*)? alone")
+                self.assertIn("`Review engines:` line", text)
+                self.assertIn("not coverage either", text)
+        for name in ("orchestrate", "delegate"):
+            with self.subTest(skill=name):
+                self.assertIn("derived from the choice already made, not a default engine", texts[name])
+                self.assertIn("never a fallback, never an inserted model", texts[name])
+                self.assertIn("The Design gate stays with the counterpart alone", texts[name])
+        orchestrate, delegate, review, cross = (texts[name] for name in texts)
+        for rule in ("one counterpart throughout for design validation and writing",
+                     "one per review engine",
+                     "passes only when every named review engine's run ended with a `DONE` receipt",
+                     "never `codex-watch` on an Antigravity log",
+                     "through the helper of the engine that failed",
+                     "only the missing leg is run again: completed legs are kept",
+                     "This never applies to a named review engine",
+                     "naming the engines that completed and the one missing",
+                     "every resolved review engine's strong-model leg complete"):
+            self.assertIn(rule, orchestrate)
+        self.assertIn("- review engines: <", (ROOT / "skills/orchestrate/SKILL.md").read_text())
+        for rule in ("every review engine reads it too only when it is substantial",
+                     "each named review engine's receipt is `DONE`",
+                     "A `FAILED` receipt whose answer survives in `result.txt` is not coverage",
+                     "Antigravity has no `--review` and no `--network`",
+                     "of the counterpart and of every review engine",
+                     "of the counterpart or of a review engine",
+                     "with every review engine's leg complete"):
+            self.assertIn(rule, delegate)
+        self.assertNotIn("takes the same flags", delegate)
+        for rule in ("`REVIEW COMPLETE` needs every named leg complete, otherwise `REVIEW INCOMPLETE` naming the leg",
+                     "retry only that leg and keep the completed ones",
+                     "removed after its last reader has exited",
+                     "your own pass plus each named review engine, nothing added",
+                     "reported with its narrower coverage, never as the whole scope"):
+            self.assertIn(rule, review)
+        self.assertIn("every named cross-provider leg returned usable final answers",
+                      flat("skills/review-agent/references/lifecycle.md"))
+        for rule in ("Run each selected engine's command as its own `Bash` call",
+                     "two calls sent in the same message for two", "the report waits for all of them",
+                     '> "$RUN-codex.log" 2>&1', '> "$RUN-antigravity.log" 2>&1',
+                     '--out "$RUN-codex.md"', '--out "$RUN-antigravity.md"',
+                     "to that engine's command only", "Every named engine's run must pass these checks",
+                     "never as the whole scope reviewed by both"):
+            self.assertIn(rule, cross)
+        self.assertNotIn("Run the one that applies", cross)
+        contract = flat("skills/review-agent/references/project-contract.md")
+        for rule in ("The two may be disjoint", "nothing added", "runs on `Review engines:` alone",
+                     "needed only by the workflows that design or write", "A CLI selection is per engine"):
+            self.assertIn(rule, contract)
+        template = PROFILE_TEMPLATE.read_text()
+        for line in ("- Codex leg:", "- Antigravity leg:", "- Review engines:", "- Counterpart for a Claude Code driver:"):
+            self.assertIn(line, template)
+        self.assertNotIn("replaces the Codex one", template)
+        self.assertIn("- Review engines: codex, antigravity.", (ROOT / "examples/project-workflow.md").read_text())
+
+    def test_codex_driver_still_runs_one_claude_leg(self):
+        review = " ".join((ROOT / "skills/review-agent/SKILL.md").read_text().split())
+        self.assertIn("From Codex use `$SKILLS_ROOT/claude/SKILL.md` and "
+                      "`$SKILLS_ROOT/claude/scripts/claude-ephemeral.sh`, the one leg, as before.", review)
+        self.assertIn("from Codex, the one Claude leg", review)
+        self.assertIn("invocation named of the cross-provider leg's engine, model and effort", review)
+        agent = (ROOT / "agents/codex/review-orchestrator.toml").read_text()
+        self.assertIn("run the cross-provider leg through the installed", agent)
+        self.assertIn("findings from both legs", agent)
+        self.assertNotIn("review engine", agent.lower())
+        self.assertIn("review for a Claude Code driver", " ".join(PROFILE_TEMPLATE.read_text().split()))
+
     def test_github_create_pr_skill_is_portable_and_keeps_generic_rules(self):
         text = (ROOT / "skills/github-create-pr/SKILL.md").read_text()
         self.assertIsNone(OTHER_ORG_REPOSITORY.search(text))

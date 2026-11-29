@@ -37,12 +37,14 @@ helpers refuse to run without `--model` and read no config-file default, and
 the skill never hardcodes one. A project that wants unattended runs (a chained
 orchestrate Final Review gate, CI-style invocations) is expected to carry a
 `## Provider policy` section naming, per provider leg, the exact model and
-effort, plus an optional CLI selection when the default executable is wrong:
+effort, plus an optional CLI selection per engine when its default executable
+is wrong:
 
 ```markdown
 ## Provider policy
 
 - Counterpart for a Claude Code driver: `<codex or antigravity>`.
+- Review engines: `<codex, antigravity or both>`   # optional, see below
 - Codex leg: model `<exact model id>`, effort `<effort>`.
 - Claude leg: model `<exact model id>`, effort `<effort>`.
 - Codex sandbox: danger-full-access (bubblewrap denied)   # optional, see below
@@ -51,11 +53,20 @@ effort, plus an optional CLI selection when the default executable is wrong:
 A Claude Code driver's counterpart has no default. The policy line
 `Counterpart for a Claude Code driver: codex` or `... antigravity` names the
 engine, through the skill of that name, with its model and effort on the
-`Codex leg:` line or an `Antigravity leg:` line of the same form. Without it,
-`orchestrate`, `delegate` and `cross-review` ask the person on every run that
-does not name the engine in its invocation, and `review-agent` from Claude
-Code, which does not ask on its own, reports its cross-provider leg blocked
-unless its caller names the engine.
+`Codex leg:` line or an `Antigravity leg:` line of the same form. The
+counterpart validates designs and writes. The optional `Review engines:` line
+names the engines that give the cross-provider read at every review step,
+each with a leg line of its own; without it they are the counterpart alone.
+The two may be disjoint
+(`Counterpart: codex`, `Review engines: antigravity`): the legs are then the
+native pass plus each named review engine, nothing added. The counterpart
+line is needed only by the workflows that design or write: without it
+`orchestrate` and `delegate` ask the person on every run that does not name
+the engine in its invocation. A standalone review (`cross-review`, a direct
+`review-agent`) runs on `Review engines:` alone; with neither line
+`cross-review` asks, and `review-agent` from Claude Code, which does not ask
+on its own, reports its cross-provider leg blocked unless its caller names
+the engine. A CLI selection is per engine.
 
 The skill reads this section, lets the user's explicit instruction for a run
 override it, and otherwise asks; without the section every chained gate stops

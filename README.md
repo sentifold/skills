@@ -12,8 +12,8 @@ and optional `.agents/project-workflow.md`.
 | `review-agent` | Claude Code, Codex | Explicit layered review, or the named final gate of `orchestrate` or `delegate` |
 | `github-create-pr` | Claude Code, Codex | Create/update a PR when requested |
 | `codex` | Claude Code | Explicit second-provider task or authorized workflow leg |
-| `antigravity` | Claude Code | The same through Google's Antigravity CLI (`agy`), when asked for or when the project profile names it as the counterpart |
-| `cross-review` | Claude Code | One read-only review by the other engine, Codex or Antigravity, when asked for one; engine, model and effort come from the invocation or the project profile, else it asks |
+| `antigravity` | Claude Code | The same through Google's Antigravity CLI (`agy`), when asked for or when the project profile names it as the counterpart or a review engine |
+| `cross-review` | Claude Code | One read-only review by the other engine, Codex, Antigravity or both with one merged report, when asked for one; engine, model and effort come from the invocation or the project profile, else it asks |
 | `claude` | Codex | Explicit second-provider task or authorized workflow leg |
 
 `catalog.json` is the installable set. `agents/` supplies the review orchestrator
@@ -117,7 +117,11 @@ layers: the session writes the spec and reviews, the counterpart engine
 writes the code. The counterpart — Codex, or Gemini through the `agy` CLI —
 and its model and effort have no default: they come from the invocation, else
 from the profile's Provider policy, else the workflow asks and offers to
-write the answer into the profile. The
+write the answer into the profile. The counterpart writes; the review
+engines give the cross-provider read at every review step. They are the
+counterpart alone unless the invocation or the profile's `Review engines:`
+line names them, and then exactly those named, so one engine can write while
+both review, or while only the other one does. The
 shared workflow discovers the project's base, checks and optional
 `.agents/project-workflow.md`; it never assumes `develop`, a native game
 runtime, or permission to merge/deploy.
