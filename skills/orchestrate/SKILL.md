@@ -896,7 +896,8 @@ like a fix.
    stacked chain's whole scope is `<base>...<top branch>` — each lane's
    worktree path as read-only context, the first-order receipts
    with any ranges no first-order pass read (fixes made after a lane's last
-   review), the project profile, and the outstanding limitations. For
+   review), the project profile, the counterpart recorded in `project_facts`
+   (engine, model, effort), and the outstanding limitations. For
    independent lanes the scope is the set of their ranges, the deterministic
    checks of each lane's snapshot are those its receipt holds for the reviewed
    head, and the report states coverage per lane. Run it by
