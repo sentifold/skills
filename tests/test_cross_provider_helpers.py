@@ -66,6 +66,10 @@ if args == ['mcp', 'list', '--json']:
             'name': 'node_repl', 'enabled': True,
             'transport': {'type': 'stdio', 'command': 'node', 'args': []}}]))
     sys.exit(0)
+if mode == 'detached-group':
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
+    pathlib.Path(os.environ['FAKE_DESCENDANT']).write_text(str(child.pid))
+    time.sleep(60)
 if mode in ('hang', 'orphan'):
     if mode == 'orphan':
         child = subprocess.Popen([sys.executable, '-c',
@@ -113,6 +117,9 @@ if agy:
         print(json.dumps({'event': 'init', 'conversation_id': 'conversation-1',
                           'init': {'model': args[args.index('--model') + 1], 'cwd': os.getcwd(), 'tools': []}}))
         print(json.dumps({'event': 'step_update', 'step_update': {'text_delta': 'not the result'}}))
+    if mode == 'agy-init-hang':
+        sys.stdout.flush()
+        time.sleep(60)
     print(json.dumps({'event': 'result', 'result': result}))
     sys.exit(mode == 'agy-invalid-model')
 if '-p' in args:
@@ -454,6 +461,32 @@ class CrossProviderHelpersTests(unittest.TestCase):
                     stopped = self.watch(provider, log)
                     self.assertEqual(stopped.returncode, 1)
                     self.assertTrue(stopped.stdout.startswith('CANCELLED '), stopped.stdout)
+
+    @unittest.skipUnless(os.name == 'posix', 'requires POSIX signals, ps or pty')
+    def test_timeout_stops_a_descendant_in_a_process_group_of_its_own(self):
+        descendant = Path(self.env['FAKE_DESCENDANT'])
+        for provider in ('codex', 'claude', 'antigravity'):
+            with self.subTest(provider=provider):
+                descendant.unlink(missing_ok=True)
+                result = self.run_helper(provider, '--timeout', '3', mode='detached-group')
+                self.assertEqual(result.returncode, 124, result.stderr)
+                receipt = self.receipt(result)
+                self.assertEqual((receipt['status'], receipt['phase']), ('TIMEOUT', 'provider'))
+                self.assertNotIn('cleanup_live_pids', receipt)
+                pid = self.wait_path(descendant)
+                self.assertNotEqual(receipt['child_pid'], pid)
+                self.assert_stopped(pid)
+
+    @unittest.skipUnless(os.name == 'posix', 'requires POSIX signals, ps or pty')
+    def test_descendant_groups_exclude_groups_whose_leader_is_not_a_descendant(self):
+        run = self.lifecycle_fixture()
+        rows = '10 1 10\n11 10 10\n12 11 12\n13 12 12\n14 13 14\n15 10 99\n99 1 99\n20 1 20\n21 20 21\n'
+        with mock.patch.object(RUNTIME.subprocess, 'run', return_value=mock.Mock(stdout=rows)):
+            self.assertEqual(run.ownership.descendant_groups(10), [12, 14])
+        with mock.patch.object(RUNTIME.subprocess, 'run', side_effect=OSError):
+            with self.assertRaises(RUNTIME.RunError) as caught:
+                run.ownership.descendant_groups(10)
+        self.assertEqual(caught.exception.status, 'CLEANUP_FAILED')
 
     def test_open_stdin_is_bounded_by_overall_deadline(self):
         for provider in ('codex', 'claude'):
@@ -962,6 +995,13 @@ class AntigravityHelperTests(unittest.TestCase):
             for stream in (process.stdin, process.stdout, process.stderr):
                 stream.close()
 
+    def test_timeout_receipt_keeps_what_the_init_event_reported(self):
+        result = self.run_helper('antigravity', '--effort', 'high', '--timeout', '3', mode='agy-init-hang')
+        self.assertEqual(result.returncode, 124, result.stderr)
+        receipt = self.receipt(result)
+        self.assertEqual([receipt[key] for key in ('status', 'model', 'reasoning_effort', 'conversation_id')],
+                         ['TIMEOUT', 'explicit-model', 'high', 'conversation-1'])
+
     def test_error_status_soft_denial_and_missing_result_never_pass(self):
         for mode, code, status, fragment in (
                 ('agy-error', 1, 'FAILED', "status 'ERROR'"),
@@ -994,7 +1034,9 @@ class AntigravityHelperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         receipt = self.receipt(result)
         self.assertEqual((receipt['status'], receipt['tree_check']), ('FAILED', 'changed'))
-        self.assertIn('read-only run modified the workspace: ?? touched.txt', receipt['diagnostic'])
+        self.assertIn('read-only run modified the workspace: ?? touched.txt; the complete answer is kept in '
+                      + receipt['result'], receipt['diagnostic'])
+        self.assertIn('--print=', Path(receipt['result']).read_text())
         self.assertNotIn('output', receipt)
         (self.target / 'touched.txt').unlink()
         write = self.receipt(self.run_helper('antigravity', '--cd', str(self.target),

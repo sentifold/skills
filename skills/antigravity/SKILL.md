@@ -58,7 +58,10 @@ delegating real work.
   --porcelain` before and after: a changed tree is a `FAILED` receipt whose
   `diagnostic` lists the new entries. `tree_check` records `unchanged`,
   `changed` or `skipped: not a git work tree`; changes to ignored files and to
-  the contents of untracked files are not seen.
+  the contents of untracked files are not seen. A read-only run that builds
+  or tests therefore needs its outputs gitignored (`target/`, a new lock
+  file), or it fails this way; `--out` then stays unpublished and the
+  `diagnostic` names the `result.txt` that keeps the complete answer.
 - `--sandbox workspace-write` adds `--mode accept-edits` and drops the deny
   rule: edits and commands, writes confined to the workspace and temp
   directories. Use it only for an authorized implementation handoff.
@@ -84,13 +87,20 @@ delegating real work.
 the codex fields the receipt records `model` (from the `init` event),
 `reasoning_effort` (the `--effort` passed, once the CLI accepted it: `agy`
 validates but does not echo it), `conversation_id`, `usage`, `tree_check` and
-`denied_actions`.
+`denied_actions`. A run stopped by its deadline or a signal still records
+the first three when the `init` event had arrived, so its conversation can be
+found.
 
 A run is `FAILED`, whatever the exit code, when the result's `status` is not
 `SUCCESS` or when `denied_actions` is not empty: headless `agy` auto-denies a
 tool call that needs a permission prompt, ends the turn there and still exits
 0 with `SUCCESS`. The `diagnostic` names the denied action. An empty response
 is `MISSING`.
+
+`agy` starts each shell command in a process group of its own. On a deadline
+or a signal the supervisor stops those groups along with the CLI's, within
+the limits the codex skill states: a command already orphaned when cleanup
+starts is not found.
 
 ## Configuration and access
 

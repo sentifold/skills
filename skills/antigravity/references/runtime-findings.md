@@ -18,6 +18,10 @@ unchanged, with this skill's script names.
   `status: ERROR` and `invalid model selection ...`, no `init` event.
 - Neon on a plain sign-in needs a paid Google AI Pro or Ultra plan;
   activation can lag some minutes after subscribing.
+- A signed-in account has a five-hour and a weekly limit for Gemini models;
+  a long multi-lane run can exhaust them. `agy -p /usage` prints both (a
+  direct call: the helper disables slash commands).
+- The CLI does not need the Antigravity desktop app.
 
 ## Permissions and the sandbox
 
@@ -38,6 +42,20 @@ unchanged, with this skill's script names.
   fails with `Operation not permitted`), no network (DNS fails). A read-only
   run asked to `touch x.txt` did create it; the helper's tree check is what
   failed that run.
+- **The sandbox confines writes, not reads.** A read-only run's commands
+  read outside the workspace: `head` of a file in another repository under
+  the home folder and `ls` of another repository both worked. Another
+  worktree can so be handed over as read-only context by its path; equally,
+  only the CLI's documented blocks on `~/.ssh` and `.env` protect what lies
+  outside.
+- `cargo test` builds and runs inside the sandbox for a crate without
+  dependencies; no network is needed. In a repository without a `.gitignore`
+  it leaves `Cargo.lock` and `target/`, which fails a read-only run's tree
+  check.
+- **Each command runs in a process group of its own.** A signal to the CLI's
+  group does not reach it: after a timeout a `sleep 300` stayed behind,
+  reparented to pid 1. The helper lists the CLI's descendants before it
+  signals and stops their groups as well.
 - Adding `--mode accept-edits` makes the edit tools work too. Without the
   `toolPermission` setting, `--mode accept-edits --sandbox` edits files but
   denies commands.

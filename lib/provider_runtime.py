@@ -207,7 +207,57 @@ class _PosixOwnership:
                                125, "CLEANUP_FAILED") from exc
             return False
 
+    def descendant_groups(self, leader):
+        # A CLI may start each command in a process group of its own (agy does), which
+        # a signal to the leader's group misses. Only a group whose own leader descends
+        # from ours is taken: one orphaned before this snapshot cannot be found.
+        try:
+            snapshot = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      text=True, timeout=2, check=True, start_new_session=True)
+            rows = [tuple(map(int, line.split())) for line in snapshot.stdout.splitlines()]
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise RunError(f"Cannot verify cleanup of descendants of owned child {leader}: {type(exc).__name__}",
+                           125, "CLEANUP_FAILED") from exc
+        descendants, grew = {leader}, True
+        while grew:
+            found = {pid for pid, parent, _ in rows if parent in descendants} - descendants
+            grew = bool(found)
+            descendants |= found
+        return sorted({group for pid, _, group in rows
+                       if pid in descendants and group != leader and group in descendants})
+
+    def stop_descendant_groups(self, groups):
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            groups = [group for group in groups if self.signal_group(group, signum)]
+            until = time.monotonic() + 1
+            while groups and time.monotonic() < until:
+                groups = [group for group in groups if self.live_group_members(group)]
+                if groups:
+                    time.sleep(.02)
+        live = [pid for group in groups for pid in self.live_group_members(group)]
+        if live:
+            self.data["cleanup_live_pids"] = self.data.get("cleanup_live_pids", []) + live
+            raise RunError(f"Descendant groups {groups} still have live members after KILL: {live}",
+                           125, "CLEANUP_FAILED")
+
     def stop_group(self, process):
+        groups, errors, unlisted = [], [], None
+        # An exited leader has no children left to walk down from.
+        if not self.child_exited(process):
+            try:
+                groups = self.descendant_groups(process.pid)
+            except RunError as exc:
+                unlisted = exc
+        for stop in (lambda: self.stop_leader_group(process), lambda: self.stop_descendant_groups(groups)):
+            try:
+                stop()
+            except RunError as exc:
+                errors.append(exc)
+        if errors or unlisted:
+            raise (errors + [unlisted])[0]
+
+    def stop_leader_group(self, process):
         # A new session owns this group, including normal descendants even if the
         # leader has exited. Never terminate by executable name or caller's group.
         group_exists = self.signal_group(process.pid, signal.SIGTERM)
@@ -873,8 +923,9 @@ class Run:
         if self.data.get("tree_check") == "changed":
             before, after = (set(state[-1].decode("utf-8", errors="replace").split("\0")) for state in self.tree)
             paths = sorted(after - before)[:10]
+            kept = f"; the complete answer is kept in {self.result}" if self.result.is_file() else ""
             raise RunError("The read-only run modified the workspace: "
-                           + ("; ".join(paths) if paths else "contents of files already changed"), 1)
+                           + ("; ".join(paths) if paths else "contents of files already changed") + kept, 1)
 
     def reservation_untouched(self):
         # The reservation is ours only while it is still the empty file prepare() made.
@@ -892,7 +943,12 @@ class Run:
     def record_settings(self):
         # codex exec prints the settings it runs with between two "--------" lines
         # at the top of stderr; a provider policy is checked against these two.
-        if self.provider != "codex" or self.data.get("phase") != "provider":
+        if self.data.get("phase") != "provider":
+            return
+        if self.provider == "antigravity" and "conversation_id" not in self.data:
+            # A run stopped by the deadline or a signal has usually printed its init event.
+            self.antigravity_envelope(Path(self.data["stdout"]))
+        if self.provider != "codex":
             return
         try:
             with open(self.data["stderr"], encoding="utf-8", errors="replace") as handle:

@@ -25,7 +25,8 @@ Linear and Mermaid are outside this release; `pr-arch-review` is retired.
 Requirements: Python **3.11+**, Git, Bash and the CLI for each runtime you use.
 Provider helpers support macOS/Linux/WSL through POSIX process groups and
 native Windows (Git Bash) through Job Objects.
-POSIX hosts need `ps -axo pid=,pgid=,stat=` and `ps -o stat= -p <pid>` support.
+POSIX hosts need `ps -axo pid=,pgid=,stat=`, `ps -axo pid=,ppid=,pgid=` and
+`ps -o stat= -p <pid>` support.
 On Windows, `python3` must resolve to a real interpreter, not the Microsoft
 Store alias. Authentication and model availability remain personal runtime settings.
 
