@@ -43,6 +43,7 @@ effort, plus an optional CLI selection when the default executable is wrong:
 ## Provider policy
 
 - Counterpart for a Claude Code driver: `<codex or antigravity>`.
+- Review engines: `<codex, antigravity or both>`   # optional, see below
 - Codex leg: model `<exact model id>`, effort `<effort>`.
 - Claude leg: model `<exact model id>`, effort `<effort>`.
 - Codex sandbox: danger-full-access (bubblewrap denied)   # optional, see below
@@ -51,7 +52,11 @@ effort, plus an optional CLI selection when the default executable is wrong:
 A Claude Code driver's counterpart has no default. The policy line
 `Counterpart for a Claude Code driver: codex` or `... antigravity` names the
 engine, through the skill of that name, with its model and effort on the
-`Codex leg:` line or an `Antigravity leg:` line of the same form. Without it,
+`Codex leg:` line or an `Antigravity leg:` line of the same form. The
+counterpart validates designs and writes. The optional `Review engines:` line
+names the engines that give the cross-provider read at every review step,
+each with a leg line of its own; without it they are the counterpart alone.
+Without the counterpart line,
 `orchestrate`, `delegate` and `cross-review` ask the person on every run that
 does not name the engine in its invocation, and `review-agent` from Claude
 Code, which does not ask on its own, reports its cross-provider leg blocked

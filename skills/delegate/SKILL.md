@@ -22,9 +22,17 @@ everything missing — and offers to create the profile
 (`.agents/project-workflow.md`, from the release's
 `templates/project-workflow.md`) with the answer written into its Provider
 policy, so the next run does not ask. It never falls back to Codex and never
-inserts a model. One run uses one counterpart, recorded with its model and
-effort in the scope record's `project_facts`. This file calls it Codex
-throughout. It is `orchestrate`
+inserts a model. One run uses one counterpart for the design run and the
+writing, recorded with its model and effort in the scope record's
+`project_facts`. This file calls it Codex throughout. **The review engines**
+give the second read of the diff and the final gate's cross-provider legs:
+one or more of `codex`, `antigravity`, the counterpart alone when nothing
+names them — derived from the choice already made, not a default engine.
+They, and each one's model and effort, resolve in the same order (the
+invocation: "write on codex, review on both", "ревью обоими"; the profile's
+`Review engines:` line with a leg line per engine; else the same question),
+never a fallback, never an inserted model, and are recorded beside the
+counterpart. The Design gate stays with the counterpart alone. It is `orchestrate`
 for a scope that is a single lane: the same gates in the same order, without
 lanes, linked sessions or a reviewer fan-out, because the session is its own
 first reader and one fresh pass reads the whole change.
@@ -99,8 +107,8 @@ consent boundary.
 | The design, the spec, the person's decisions, the judgment of the diff, commits, the PR | the session | its own turns |
 | Where the design lands in the code, and what is wrong with it | Codex | one read-only run |
 | Implementation, fixes included | Codex | a write handoff from a spec the session writes; by hand only a trivial edit (a word, a caption, a conflict resolution, a one-line revert) or a few lines that change no behavior, ten at most, noted in the scope record |
-| The second read of the diff | Codex | a read-only run of its own, in a fresh context |
-| The final review of the whole change | a `review-orchestrator` subagent of the session | `review-agent`'s pass, with a counterpart leg of its own |
+| The second read of the diff | each review engine | a read-only run of its own, in a fresh context |
+| The final review of the whole change | a `review-orchestrator` subagent of the session | `review-agent`'s pass, with a leg per review engine |
 | A hands-on live run or probe | a subagent of the session | the executor the profile names for the surface |
 
 Read the counterpart skill's `SKILL.md` and runtime findings once, before the
@@ -178,7 +186,7 @@ Scope record
 - done_proof: <the checks that mean done>
 - base: <the base branch, and the SHA the branch leaves it at>
 - size: <appended at the Design gate: the surfaces touched, roughly how many lines>
-- project_facts: <profile read, or the base/checks/executors derived without one; the counterpart's engine, model and effort, and where each came from>
+- project_facts: <profile read, or the base/checks/executors derived without one; the counterpart's engine, model and effort, the review engines with theirs, and where each came from>
 ```
 
 The record is append-only: a scope change is an amendment carrying the
@@ -273,7 +281,8 @@ and edit nothing while they run:
 1. **The checks** the spec named, run by the session itself: never trust a
    "tests passed" claim. A failure is a finding like any other; what needs a
    pushed head waits for the floor.
-2. **Codex's read**, a read-only run of its own, given that staged diff, the
+2. **Codex's read**, one per review engine, started together: a read-only
+   run of its own, given that staged diff, the
    intended behavior in a few lines and the review docs the profile names,
    and nothing that argues for the implementation. Its remit is what needs
    the code around the diff: every caller and consumer of what changed,
@@ -373,12 +382,12 @@ the checks, the delta read — before the retest.
      the whole change (`<base-sha>...HEAD`), by one fresh `review-orchestrator`
      subagent that
      has seen neither the spec nor the rounds. It picks the lenses the
-     change calls for, inspects them itself and runs a counterpart leg of its own
+     change calls for, inspects them itself and runs a leg per review engine
      beside it. Invoking `delegate` is the person's word for this pass:
      spawn it with the Agent tool, never through the Skill tool, which
      refuses an explicit-only skill by design. Hand it the range, the profile,
-     the counterpart engine, model and effort this run resolved (the scope
-     record's `project_facts`), what the two reads covered
+     the review engines this run resolved, each with its model and effort
+     (the scope record's `project_facts`), what the two reads covered
      with any range neither read, and the change's
      stated limitations. Its result is the whole
      report, opening with `REVIEW COMPLETE` or `REVIEW INCOMPLETE`, returned
@@ -407,9 +416,9 @@ the checks, the delta read — before the retest.
 | Gate | Condition to pass | On failure |
 |------|-------------------|------------|
 | **Design** | One read-only Codex run has grounded and attacked the design before any new code — for adopted work after its code, recorded as `ran: adopted-existing-work` — and the person has answered what was theirs to decide | **stop & ask**, then revise the design |
-| **Code Review** | Codex's read and the session's read have both covered the whole change, every later delta has had a reader, the last round's checks are green, no confirmed in-scope finding is open, within the rounds allowed | **stop & ask** |
+| **Code Review** | Codex's read, by every review engine, and the session's read have each covered the whole change, every later delta has had a reader, the last round's checks are green, no confirmed in-scope finding is open, within the rounds allowed | **stop & ask** |
 | **Live Test** | `not-applicable:` with its reason when no runtime surface is touched; otherwise the smoke or full exercise chosen returns a decisive `pass` under a clean state | **stop & ask**, then fix through a round and retest |
-| **Final Review** | `review-agent`'s pass returned `REVIEW COMPLETE` on the head it read, on the session's model with its counterpart leg; every later delta has had a round's read, and no confirmed finding is open | fix through a round; on `REVIEW INCOMPLETE` **stop & ask** |
+| **Final Review** | `review-agent`'s pass returned `REVIEW COMPLETE` on the head it read, on the session's model with every review engine's leg complete; every later delta has had a round's read, and no confirmed finding is open | fix through a round; on `REVIEW INCOMPLETE` **stop & ask** |
 | **Readiness floor** | The profile's floor on the final pushed head | fix through a round while one is left, then run it again; else **stop & ask** |
 
 Record every gate with a tagged status — `ran:`, `not-applicable:`,

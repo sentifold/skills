@@ -45,7 +45,7 @@ to PROJECT_ROOT; a link in this package is relative to the linking file.
 
 The **calling agent** does exactly one thing: spawn a single
 **`review-orchestrator`** subagent with the change scope and whatever the
-invocation named of the cross-provider leg's engine, model and effort, then
+invocation named of the review engines, each with its model and effort, then
 relay the orchestrator's report. Both runtimes install the def from this package
 (`agents/claude/review-orchestrator.md` and
 `agents/codex/review-orchestrator.toml`). The def is deliberately thin: it Reads
@@ -142,7 +142,7 @@ The **orchestrator** owns the whole run:
    first-order pass. Do not auto-escalate when relevance is unclear; note the
    skipped borderline lens in the report instead. Select every lens the
    diff's surfaces call for, all five when all apply.
-4. **Run both legs in parallel.** You own this run to completion: **do not end
+4. **Run all legs in parallel.** You own this run to completion: **do not end
    your turn while a provider job is still working**. Wait in the bounded
    calls the lifecycle allows, retaining every handle, and spend the gaps
    collecting finished results — not writing status notes. Once your own pass
@@ -156,7 +156,9 @@ The **orchestrator** owns the whole run:
      lens doc, the applicable project overrides, and any project-provided
      escape weights. Investigate with tools and return findings in that common
      doc's output format.
-   - **Cross-provider leg**: one holistic session on the other engine, given
+   - **Cross-provider legs**: one holistic session per review engine (see
+     "Cross-provider leg" below; from Codex, the one Claude leg), each on its
+     own helper and receipt, each given
      the same scope, the same selected lens doc paths plus the project
      overrides, and the same instruction to read the common doc first and
      resolve the diff itself. Hand it the change's stated limitations, each
@@ -167,9 +169,9 @@ The **orchestrator** owns the whole run:
      pre-approve only those exact forms, variants like `git -C <path> diff`
      fail closed and waste the run. See "Cross-provider leg" below for the
      helper contract.
-5. **Validate.** Merge and dedupe findings from both legs. Every finding that
+5. **Validate.** Merge and dedupe findings from all legs. Every finding that
    survives must be verified against the actual code by you. Drop what
-   does not survive; mark provenance (`corroborated` when both legs found it,
+   does not survive; mark provenance (`corroborated` when more than one leg found it,
    `single-leg` otherwise). Distinguish introduced regressions from existing
    causes exposed by this change. "No issues found" is a valid outcome. Do not
    invent findings to fill a quota.
@@ -225,13 +227,19 @@ report along with the leg or lenses that were lost.
 
 Read the sibling provider skill before invoking its helper. From Codex use
 `$SKILLS_ROOT/claude/SKILL.md` and
-`$SKILLS_ROOT/claude/scripts/claude-ephemeral.sh`; from Claude use
-the counterpart the caller hands over — the person in the invocation ("on
-neon", "через antigravity", "on codex") or the invoking workflow — else the
-one the target profile's `## Provider policy` names; there is no default, and
-with neither the leg is blocked on that question like a missing model. That is
+`$SKILLS_ROOT/claude/scripts/claude-ephemeral.sh`, the one leg, as before.
+From Claude there is one leg per **review engine**: the engines the caller
+hands over — the person in the invocation ("on neon", "review on both",
+"ревью обоими") or the invoking workflow — else the target profile's
+`Review engines:` line, else the profile's **counterpart** alone, which is
+what the review engines are when nothing names them. There is no default
+engine: with none of these the leg is blocked on that question like a
+missing model. The legs run in parallel, each on its own helper, `--out` and
+receipt; coverage and the verdict are stated per leg, and `REVIEW COMPLETE`
+needs every named leg complete, otherwise `REVIEW INCOMPLETE` naming the
+leg. Two read-only legs may share one checkout. For `codex` read and use
 `$SKILLS_ROOT/codex/SKILL.md` and
-`$SKILLS_ROOT/codex/scripts/codex-ephemeral.sh`, or for `antigravity`
+`$SKILLS_ROOT/codex/scripts/codex-ephemeral.sh`, for `antigravity`
 `$SKILLS_ROOT/antigravity/SKILL.md` and
 `$SKILLS_ROOT/antigravity/scripts/antigravity-ephemeral.sh`, the same flags.
 Do not look for those files in
@@ -319,7 +327,7 @@ effort for each provider leg from, in order:
    or the engine, model and effort the invoking workflow resolved.
 2. The target profile's `## Provider policy` section (see
    [the project contract](references/project-contract.md)): per leg (`codex`
-   or `antigravity`, `claude`), the exact model, the effort, and optionally the
+   and `antigravity`, `claude`), the exact model, the effort, and optionally the
    CLI selection the helper's `--cli` accepts. Pass those values verbatim as
    `--model` and `--effort`.
 3. Otherwise ask; a missing policy is a blocking question, not a license to
@@ -381,11 +389,11 @@ those ranges, without the linter lenses.
 
 ## If a leg cannot run
 
-A missing CLI, a failed login, or a timeout on either leg never silently
-degrades the run. Finish the other leg, but head the report and the summary
+A missing CLI, a failed login, or a timeout on any leg never silently
+degrades the run. Finish the other legs, but head the report and the summary
 with `REVIEW INCOMPLETE — <leg>: <reason>`, and the caller must surface that
 to the user. A single-engine result is not a clean review pass — it stays
-INCOMPLETE until the run is repeated with both legs; a user may accept
+INCOMPLETE until the run is repeated with every named leg; a user may accept
 proceeding on that partial coverage, and the report records that acceptance
 separately without upgrading the status.
 
@@ -399,7 +407,7 @@ REVIEW INCOMPLETE — <missing coverage or failed leg>
 ```
 
 COMPLETE means all required selected coverage has final results on the recorded
-snapshot, both provider legs completed, applicable required checks are accounted
+snapshot, every provider leg completed, applicable required checks are accounted
 for, and surviving findings were verified. It does not mean the change has no
 findings. Missing required coverage stays INCOMPLETE even if a user accepts
 proceeding; record that acceptance separately. Scope drift cannot certify the

@@ -115,6 +115,11 @@ workflows then use the `antigravity` skill:
 - Antigravity leg: model `gemini-4-neon`, effort `xhigh` for design validation
   and review, `high` for implementation handoffs.
 
+One engine can write while both review, since each finds what the other
+misses: keep the counterpart and both leg lines and add
+
+- Review engines: codex, antigravity.
+
 That split follows public benchmarks of Gemini 4 Neon, where `xhigh` gained
 about a point over `high` (Intelligence Index 61 against 60, CursorBench
 65.4% against 63.7%) for about 40% more time per task. It is an example

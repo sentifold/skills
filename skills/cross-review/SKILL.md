@@ -1,11 +1,12 @@
 ---
 name: cross-review
 description: >-
-  Review a change with the other engine from Claude Code, read-only: Codex
-  or Antigravity, with the engine, model and effort named in the invocation
-  or in the project profile, else asked for; there is no default. Use when
-  the user asks for a review by Codex or by Neon ("codex review", "ревью
-  кодексом", "neon review", "ревью неоном", "/cross-review"), optionally
+  Review a change with the other engine from Claude Code, read-only: Codex,
+  Antigravity, or both in parallel with one merged report, with the engines,
+  models and efforts named in the invocation or in the project profile, else
+  asked for; there is no default. Use when the user asks for a review by
+  Codex or by Neon ("codex review", "ревью кодексом", "neon review", "ревью
+  неоном", "ревью обоими", "/cross-review"), optionally
   naming the scope: a branch, a PR, a commit or the uncommitted changes. A
   generic review request that names neither goes to /code-review instead.
 license: MIT
@@ -17,8 +18,14 @@ metadata:
 
 # Cross review
 
-One review of one scope by one other engine, launched from Claude Code through
-the sibling `codex` or `antigravity` skill's helper. **The engine, its model
+One review of one scope by the **review engines**, one or both of `codex`
+and `antigravity`, launched from Claude Code through each one's sibling
+skill's helper. They are the engines the invocation names
+("/cross-review codex neon", "обоими", "on both"), else the profile's
+`Review engines:` line, else the profile's **counterpart** alone. With two,
+both read-only runs start in parallel on the same scope, in one message,
+each with its own log, and there is ONE report; with one, nothing differs
+from a single review. **The engine, its model
 and its effort have no default.** Each is taken, in this order: from the
 invocation, when the person names it there (`codex`; `neon` or `antigravity`;
 a model id; an effort); else from the project profile's "Provider policy"
@@ -107,8 +114,10 @@ Do not modify any file.
 
 ## 3. Result
 
-When the run exits, read the `CODEX_RUN_EXIT` or `ANTIGRAVITY_RUN_EXIT` line
-in the log, then its `receipt.json`:
+When a run exits, read the `CODEX_RUN_EXIT` or `ANTIGRAVITY_RUN_EXIT` line
+in its log, then its `receipt.json`. Every named engine's run must pass these
+checks; with two, wait for both and report a failed one beside the other's
+findings, never as a review by both:
 
 - `status` must be `DONE`, and the receipt's `model` and `reasoning_effort`
   must equal the model and effort chosen. If either differs, the review did
@@ -134,8 +143,10 @@ read the cited code and mark it **confirmed**, **not confirmed** (say why) or
 - the engine, model and effort, the scope reviewed and the commit it was
   reviewed at;
 - the findings, most severe first, each with file:line, the engine's claim
-  and your verdict;
-- the path of the full answer (the receipt's `output`).
+  and your verdict; with two engines, merged and deduped into one list, each
+  marked with the engine or engines that raised it;
+- per engine, the receipt checks and the path of the full answer (the
+  receipt's `output`).
 
 Do not fix anything unless the user asks. A project's own rules (its
 `AGENTS.md`) still decide what a fix, a test or a PR comment needs.

@@ -59,7 +59,7 @@ but that acceptance does not retroactively make missing evidence complete.
 Before a complete result, verify:
 
 1. Every selected lens has an actual result for the same scope.
-2. Both provider legs returned usable final answers; no status marker inside
+2. The own-engine leg and every named cross-provider leg returned usable final answers; no status marker inside
    model-authored text alone proves the external process finished.
 3. Required deterministic checks have current results; accepted missing checks
    remain incomplete coverage. Source changes invalidate affected receipts.

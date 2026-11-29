@@ -72,7 +72,9 @@ checkout.
    Final Review runs both provider legs or ends honestly with
    `REVIEW INCOMPLETE` and a reason. If `## Provider policy` is left as `ask`
    or lacks the counterpart line, the run stops and asks for the engine, model
-   and effort; that is expected. Answer explicitly or fill the section.
+   and effort; that is expected. Answer explicitly or fill the section. An
+   optional `Review engines:` line there makes both engines review while the
+   counterpart alone writes.
 5. **Update and rollback.** A new revision: `install.py apply` from the new
    checkout with the same roots. Rollback: `install.py apply` from the previous
    checkout. Then `doctor` and the smoke from step 4. Sandbox and CI containers

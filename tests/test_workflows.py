@@ -329,6 +329,37 @@ class WorkflowPackageTests(unittest.TestCase):
         for text in (PROFILE_TEMPLATE.read_text(), (ROOT / "examples/project-workflow.md").read_text()):
             self.assertIn("Counterpart for a Claude Code driver:", text)
 
+    def test_one_engine_writes_and_the_review_engines_review(self):
+        texts = {name: " ".join((ROOT / "skills" / name / "SKILL.md").read_text().split())
+                 for name in ("orchestrate", "delegate", "review-agent", "cross-review")}
+        for name, text in texts.items():
+            with self.subTest(skill=name):
+                self.assertIn("counterpart", text)
+                self.assertRegex(text, r"\*\*(The )?review engines?\*\*")
+                self.assertIn("counterpart** alone" if name in ("review-agent", "cross-review")
+                              else "counterpart alone", text)
+                self.assertIn("`Review engines:` line", text)
+        for name in ("orchestrate", "delegate"):
+            with self.subTest(skill=name):
+                self.assertIn("derived from the choice already made, not a default engine", texts[name])
+                self.assertIn("never a fallback, never an inserted model", texts[name])
+                self.assertIn("The Design gate stays with the counterpart alone", texts[name])
+        self.assertIn("one counterpart throughout for design validation and writing", texts["orchestrate"])
+        self.assertIn("one per review engine", texts["orchestrate"])
+        self.assertIn("passes only when every named review engine's run ended with a `DONE` receipt",
+                      texts["orchestrate"])
+        self.assertIn("- review engines: <", (ROOT / "skills/orchestrate/SKILL.md").read_text())
+        self.assertIn("`REVIEW COMPLETE` needs every named leg complete, otherwise `REVIEW INCOMPLETE` naming the leg",
+                      texts["review-agent"])
+        self.assertIn("every named cross-provider leg returned usable final answers",
+                      " ".join((ROOT / "skills/review-agent/references/lifecycle.md").read_text().split()))
+        self.assertIn("with every review engine's leg complete", texts["delegate"])
+        self.assertIn("Every named engine's run must pass these checks", texts["cross-review"])
+        self.assertIn("there is ONE report", texts["cross-review"])
+        for path in (PROFILE_TEMPLATE, ROOT / "examples/project-workflow.md",
+                     ROOT / "skills/review-agent/references/project-contract.md"):
+            self.assertIn("Review engines:", path.read_text(), path.name)
+
     def test_github_create_pr_skill_is_portable_and_keeps_generic_rules(self):
         text = (ROOT / "skills/github-create-pr/SKILL.md").read_text()
         self.assertIsNone(OTHER_ORG_REPOSITORY.search(text))

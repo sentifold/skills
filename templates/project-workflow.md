@@ -130,6 +130,8 @@ and a run asks the person for whatever this section leaves out.
 
 - Codex leg: model `<exact model id>`, effort `<effort>`.
 - Claude leg: model `<exact model id>`, effort `<effort>`.
+- Review engines: `<codex, antigravity, or both; delete the line for the
+  counterpart alone>`: the engines that review, each with a leg line.
 - Counterpart for a Claude Code driver: `<codex or antigravity>`; without
   this line every run asks. With `antigravity`, an `Antigravity leg:` line of
   the same form replaces the Codex one: for example model `gemini-4-neon`,
