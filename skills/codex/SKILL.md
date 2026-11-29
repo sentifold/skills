@@ -121,9 +121,21 @@ the first cause. After the leader exits on its own, leftover descendants are
 still terminated and killed, but a member that cannot be verified or stopped
 is recorded as `cleanup_warning` and the child's exit code stands; `125` is
 reserved for timeout/cancel paths where live members remain. No detached
-watchdog is started; `--no-watchdog` is retained as a no-op. SIGKILL of the
-POSIX supervisor and descendants that deliberately create independent sessions
-cannot be cleaned by a signal handler. Inspect the receipt/processes before
+watchdog is started; `--no-watchdog` is retained as a no-op. A descendant
+that moved into a process group of its own is stopped too, on a deadline or a
+signal: the supervisor lists the leader's descendants, with their start
+times, before the first signal and once more right after TERM reaches the
+leader's group, and then stops, the same way, each group whose own leader is
+among them. Nothing reserves such a group's id, so before each signal the
+supervisor checks that a listed member, same pid and start time, is still in
+it; a group it can no longer prove is not signalled, is recorded in
+`cleanup_unverified_groups`, and is `CLEANUP_FAILED` while it has live
+members. Each group is handled on its own, and a failed listing never keeps
+the leader's group from being stopped. What stays out of reach: a descendant
+already orphaned at a listing (its parent gone, itself in another group), a
+command started after the last listing, one left behind by a leader that
+exited on its own, and the instant between the proof and the signal. SIGKILL
+of the POSIX supervisor cannot be cleaned by a signal handler. Inspect the receipt/processes before
 resuming an interrupted write run with a second run that continues the same
 working tree.
 
@@ -184,7 +196,7 @@ fails at parse time). Ephemeral does not erase caches, wrapper/service logs
 or this helper's explicit run files. Read-only Git queries
 are valid; writes to linked worktree Git metadata may need separate permissions.
 macOS, Linux and WSL with Python 3.10+ and a working `ps` (procps) are
-supported: the runtime lists the owned process group through `ps`, and
+supported: the runtime lists the owned process group and the leader's descendants through `ps`, and
 interpreters without `os.waitid` (CPython before 3.13 on macOS) also poll the
 leader through it. Native Windows (Git Bash + Python 3.10+) uses a kill-on-close
 Job Object: spawn suspended, assign before resume, then Ctrl+Break and bounded

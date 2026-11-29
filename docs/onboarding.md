@@ -70,9 +70,9 @@ checkout.
    Expected: the agent reads the profile and names the project's base and
    checks; it records `not-applicable:` with a reason for the runtime smoke;
    Final Review runs both provider legs or ends honestly with
-   `REVIEW INCOMPLETE` and a reason. If `## Provider policy` is left as `ask`,
-   the run stops at the model question; that is expected. Answer explicitly or
-   fill the section with models.
+   `REVIEW INCOMPLETE` and a reason. If `## Provider policy` is left as `ask`
+   or lacks the counterpart line, the run stops and asks for the engine, model
+   and effort; that is expected. Answer explicitly or fill the section.
 5. **Update and rollback.** A new revision: `install.py apply` from the new
    checkout with the same roots. Rollback: `install.py apply` from the previous
    checkout. Then `doctor` and the smoke from step 4. Sandbox and CI containers

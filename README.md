@@ -1,17 +1,19 @@
 # Sentifold skills
 
-Shared engineering workflows for Claude Code and Codex. Project commands,
+Shared engineering workflows for Claude Code and Codex, with Antigravity as
+an optional second engine for a Claude Code driver. Project commands,
 product knowledge and release policy stay in each consuming repo's `AGENTS.md`
 and optional `.agents/project-workflow.md`.
 
 | Package | Runtime | Entry |
 | --- | --- | --- |
 | `orchestrate` | Claude Code (desktop app or HAPI) | Explicit workflow invocation; every lane is a linked session |
-| `delegate` | Claude Code | Explicit workflow invocation; one medium task as one PR, in two layers: the session specs and reviews, Codex writes |
+| `delegate` | Claude Code | Explicit workflow invocation; one medium task as one PR, in two layers: the session specs and reviews, the counterpart engine (Codex or Antigravity) writes |
 | `review-agent` | Claude Code, Codex | Explicit layered review, or the named final gate of `orchestrate` or `delegate` |
 | `github-create-pr` | Claude Code, Codex | Create/update a PR when requested |
 | `codex` | Claude Code | Explicit second-provider task or authorized workflow leg |
-| `codex-review` | Claude Code | A Codex review at fixed settings (`gpt-6.2-astra`, `xhigh`, read-only) when asked for one |
+| `antigravity` | Claude Code | The same through Google's Antigravity CLI (`agy`), when asked for or when the project profile names it as the counterpart |
+| `cross-review` | Claude Code | One read-only review by the other engine, Codex or Antigravity, when asked for one; engine, model and effort come from the invocation or the project profile, else it asks |
 | `claude` | Codex | Explicit second-provider task or authorized workflow leg |
 
 `catalog.json` is the installable set. `agents/` supplies the review orchestrator
@@ -22,8 +24,10 @@ Linear and Mermaid are outside this release; `pr-arch-review` is retired.
 
 Requirements: Python **3.11+**, Git, Bash and the CLI for each runtime you use.
 Provider helpers support macOS/Linux/WSL through POSIX process groups and
-native Windows (Git Bash) through Job Objects.
-POSIX hosts need `ps -axo pid=,pgid=,stat=` and `ps -o stat= -p <pid>` support.
+native Windows (Git Bash) through Job Objects; the `antigravity` helper
+supports macOS, Linux and WSL only and refuses to run on native Windows.
+POSIX hosts need `ps -axo pid=,pgid=,stat=`,
+`ps -axo pid=,ppid=,pgid=,stat=,lstart=` and `ps -o stat= -p <pid>` support.
 On Windows, `python3` must resolve to a real interpreter, not the Microsoft
 Store alias. Authentication and model availability remain personal runtime settings.
 
@@ -109,7 +113,11 @@ and CI instructions first. Invoke `/orchestrate` in the Claude desktop app or a
 HAPI session with a concrete task: every lane runs as a linked session of its
 own (in HAPI, a peer session in a worktree of its own). For one medium
 task that is one PR, `/delegate <task>` in Claude Code runs a single lane in two
-layers: the session writes the spec and reviews, Codex writes the code. The
+layers: the session writes the spec and reviews, the counterpart engine
+writes the code. The counterpart — Codex, or Gemini through the `agy` CLI —
+and its model and effort have no default: they come from the invocation, else
+from the profile's Provider policy, else the workflow asks and offers to
+write the answer into the profile. The
 shared workflow discovers the project's base, checks and optional
 `.agents/project-workflow.md`; it never assumes `develop`, a native game
 runtime, or permission to merge/deploy.
@@ -135,6 +143,8 @@ binary or another model bypasses a user's wrapper. Logs contain version/run IDs,
 not credentials. `doctor` checks installation and CLI versions; it does not prove
 a model can run or that a user's inherited configuration isolates network/auth.
 For Codex it reads `config.toml` and warns when `multi_agent` is not enabled.
+With the `antigravity` package installed it also probes `agy` (`ANTIGRAVITY_BIN`
+or PATH) and warns when it is missing.
 
 ## Update, rollback and uninstall
 
@@ -142,7 +152,13 @@ Run tests in a new checkout, then run its installer with the same home/runtime
 roots. Owned links and rendered agents switch together. To roll back, run the
 previous checkout's `install.py apply` with those same arguments. Keep both
 checkouts until the new release has passed the project's smoke task. Projects
-do not pin a revision: the team moves to a release together.
+do not pin a revision: the team moves to a release together. A package a
+release drops or renames leaves no link of the installer's behind:
+`codex-review` became `cross-review`, and `plan` shows the old link as
+`remove owned entry` next to the new one. A link taken over with
+`--adopt codex-review` is given back instead (`restore adopted link`, its
+original target), so both names can stay discoverable: remove that restored
+link yourself if its target is an old copy of the skill.
 
 `python3 install.py uninstall` removes only unchanged owned objects and restores
 adopted symlinks. Modified files block the transaction. No automatic updates run

@@ -124,9 +124,15 @@ Point the shared review at local guidance and say where evidence goes.
 
 ## Provider policy
 
-Name the exact model and effort per cross-provider leg; the helpers refuse to
-run without one, and an unattended orchestrate run stops here without it.
+Name the counterpart engine and the exact model and effort per cross-provider
+leg; nothing here has a default, the helpers refuse to run without a model,
+and a run asks the person for whatever this section leaves out.
 
 - Codex leg: model `<exact model id>`, effort `<effort>`.
 - Claude leg: model `<exact model id>`, effort `<effort>`.
+- Counterpart for a Claude Code driver: `<codex or antigravity>`; without
+  this line every run asks. With `antigravity`, an `Antigravity leg:` line of
+  the same form replaces the Codex one: for example model `gemini-4-neon`,
+  effort `xhigh` for design validation and review and `high` for
+  implementation handoffs.
 - CLI selection: `<value the helper's --cli accepts, or "default">`.

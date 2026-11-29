@@ -624,13 +624,15 @@ def codex_config_warnings(config: Path) -> list[str]:
     return warnings
 
 
-def cli_warnings(runtimes: set[str], locations: Locations) -> list[str]:
+def cli_warnings(runtimes: set[str], locations: Locations, packages: dict[str, list[str]]) -> list[str]:
     warnings = []
-    # Either runtime's cross-provider review needs both provider CLIs.
-    for name in ("git", "gh", "codex", "claude"):
-        binary = shutil.which(name)
+    # Either runtime's cross-provider review needs both provider CLIs; agy only where its package is installed.
+    optional = ("agy",) if any("antigravity" in names for names in packages.values()) else ()
+    for name in ("git", "gh", "codex", "claude", *optional):
+        binary = shutil.which(os.environ.get("ANTIGRAVITY_BIN") or name if name == "agy" else name)
         if binary is None:
-            warnings.append(f"{name}: CLI missing from PATH; install it separately before using the affected workflow")
+            warnings.append(f"{name}: CLI missing from PATH; install it separately before using the affected workflow"
+                            + ("; the antigravity helper also takes ANTIGRAVITY_BIN or --cli" if name == "agy" else ""))
             continue
         try:
             result = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5)
@@ -712,7 +714,7 @@ def main(argv: list[str] | None = None) -> int:
             apply(plan)
             print("Installation updated." if args.command == "apply" else "Owned installation removed; adopted symlinks restored.")
         elif args.command == "doctor":
-            for warning in cli_warnings(runtimes, locations):
+            for warning in cli_warnings(runtimes, locations, plan.packages):
                 print(f"WARNING: {warning}")
             if plan.recovered_pid is not None:
                 print("ERROR: an interrupted install left a journal; run apply to complete its recovery.")

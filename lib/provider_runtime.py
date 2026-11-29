@@ -26,6 +26,18 @@ RUN_DIR_RETENTION_SECONDS = 7 * 86400
 # user (output styles, AGENTS.md answer rules) must not shorten that answer.
 AGENT_REQUEST = ("Request from another AI agent, not from the user: answer in full detail, "
                  "in the language of the task, without any user-facing brevity or output style.")
+CLI_NAMES = {"antigravity": "agy"}
+# The workspace check runs outside the provider's sandbox, so nothing a repository
+# configures may execute in it. Same pins as review-agent's resolve_scope.py.
+GIT_SNAPSHOT = ("git", "--no-optional-locks", *(item for key in (
+    "core.fsmonitor=false", "diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/",
+    "diff.dstPrefix=b/", "diff.suppressBlankEmpty=false") for item in ("-c", key)))
+GIT_SNAPSHOT_DIFF = (
+    "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--no-renames", "-U3",
+    "--diff-algorithm=myers", "--inter-hunk-context=0", "--no-relative",
+    "--submodule=short", "--indent-heuristic", "-O" + os.devnull, "--binary", "--full-index")
+# agy takes its prompt only as an argument; Linux caps one argument at 128 KiB.
+ARGUMENT_PROMPT_BYTES = 100_000
 
 
 class RunError(Exception):
@@ -50,7 +62,8 @@ def parser(provider):
     p = argparse.ArgumentParser(prog=f"{provider}-ephemeral.sh")
     p.add_argument("--model", required=True, help="exact model; never substituted")
     p.add_argument("--effort")
-    p.add_argument("--cli", help=f"exact executable; otherwise {provider.upper()}_BIN or PATH")
+    p.add_argument("--cli", help=f"exact executable; otherwise {provider.upper()}_BIN or "
+                                 f"{CLI_NAMES.get(provider, provider)} on PATH")
     p.add_argument("--cd")
     p.add_argument("--out", help="unused destination; existing files are rejected")
     p.add_argument("--timeout", type=positive, help="overall deadline in seconds; default 1800, 7200 for a write run")
@@ -59,16 +72,17 @@ def parser(provider):
     p.add_argument("--no-watchdog", action="store_true", help="compatibility no-op; no watchdog is spawned")
     p.add_argument("--search", dest="search", action="store_true", default=True)
     p.add_argument("--no-search", dest="search", action="store_false")
-    if provider == "codex":
+    if provider != "claude":
         p.add_argument("--sandbox", choices=("read-only", "workspace-write", "danger-full-access"), default="read-only")
         p.add_argument("--network", action="store_true")
+    if provider == "codex":
         p.add_argument("--browser-mcp", action="store_true")
         p.add_argument("--review", action="store_true")
         p.add_argument("--json", action="store_true")
         p.add_argument("--fast", action="store_true")
         p.add_argument("--no-fast", "--nofast", action="store_true")
         p.add_argument("--companion", help="check an expected codex-code-mode-host executable; does not change CLI resolution")
-    else:
+    elif provider == "claude":
         p.add_argument("--mode", choices=("read-only", "workspace-write"), default="read-only")
         p.add_argument("--agent")
         p.add_argument("--max-turns", type=int, help="default 32, 1000 with --mode workspace-write")
@@ -197,15 +211,122 @@ class _PosixOwnership:
             # leader is not enough: an orphan descendant can still be alive.
             live = self.live_group_members(pgid)
             if live:
-                self.data["cleanup_live_pids"] = live
+                self.note_live(live)
                 raise RunError(f"Cannot signal owned group {pgid}; live members remain: {live}",
                                125, "CLEANUP_FAILED") from exc
             return False
 
+    def process_table(self):
+        try:
+            snapshot = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,stat=,lstart="],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      text=True, timeout=2, check=True, start_new_session=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RunError(f"Cannot verify cleanup of the owned child's descendants: {type(exc).__name__}",
+                           125, "CLEANUP_FAILED") from exc
+        table = {}
+        for line in snapshot.stdout.splitlines():
+            fields = line.split(None, 4)
+            # A line that does not parse describes no process we could own.
+            if len(fields) == 5 and all(field.isdigit() for field in fields[:3]):
+                table[int(fields[0])] = (int(fields[1]), int(fields[2]), fields[3], " ".join(fields[4].split()))
+        return table
+
+    def note_live(self, pids):
+        self.data["cleanup_live_pids"] = sorted({*self.data.get("cleanup_live_pids", []), *pids})
+
+    def descendants(self, leader, owned):
+        # A CLI may start each command in a process group of its own (agy does), which
+        # a signal to the leader's group misses. Only a group whose own leader descends
+        # from ours is taken, with each member's start time as its identity. One
+        # orphaned before a listing, or started after the last one, cannot be found.
+        table = self.process_table()
+        found, grew = {leader}, True
+        while grew:
+            more = {pid for pid, row in table.items() if row[0] in found} - found
+            grew = bool(more)
+            found |= more
+        for pid in found - {leader}:
+            _, group, _, start = table[pid]
+            if group != leader and group in found:
+                owned[pid] = (group, start)
+
+    def signal_proven(self, group, signum, owned):
+        # Nothing reserves a descendant group's id: it may have emptied and been reused
+        # since the listing. Signal only while a listed member, same pid and start
+        # time, is still in it. What stays open is the instant between this proof and
+        # the signal, and a reuse of both pid and group within the same second.
+        table = self.process_table()
+        members = {pid: row for pid, row in table.items()
+                   if row[1] == group and not row[2].startswith(("Z", "X"))}
+        if not members:
+            return False
+        if not any(owned.get(pid) == (group, row[3]) for pid, row in members.items()):
+            self.data["cleanup_unverified_groups"] = sorted({*self.data.get("cleanup_unverified_groups", []), group})
+            raise RunError(f"group {group} is no longer provably owned and was not signalled; "
+                           f"live members: {sorted(members)}", 125, "CLEANUP_FAILED")
+        return self.signal_group(group, signum)
+
+    def stop_descendant_groups(self, owned):
+        failed = {}
+        pending = sorted({group for group, _ in owned.values()})
+
+        def each(action):
+            for group in list(pending):
+                try:
+                    if not action(group):
+                        pending.remove(group)
+                except RunError as exc:
+                    failed[group] = str(exc)
+                    pending.remove(group)
+
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            each(lambda group: self.signal_proven(group, signum, owned))
+            until = time.monotonic() + 1
+            while pending and time.monotonic() < until:
+                each(self.live_group_members)
+                if pending:
+                    time.sleep(.02)
+
+        def survivors(group):
+            live = self.live_group_members(group)
+            if live:
+                self.note_live(live)
+                failed[group] = f"group {group} still has live members after KILL: {live}"
+        each(survivors)
+        if failed:
+            raise RunError("Descendant cleanup incomplete: " + "; ".join(failed[group] for group in sorted(failed)),
+                           125, "CLEANUP_FAILED")
+
     def stop_group(self, process):
+        owned, unlisted, errors = {}, [], []
+
+        def discover():
+            # Best effort: no failure here may keep the leader's own group from being stopped.
+            try:
+                if not self.child_exited(process):
+                    self.descendants(process.pid, owned)
+            except (RunError, OSError) as exc:
+                unlisted.append(exc if isinstance(exc, RunError) else RunError(
+                    f"Cannot verify cleanup of the owned child's descendants: {type(exc).__name__}",
+                    125, "CLEANUP_FAILED"))
+
+        discover()
+        # The second listing catches a command the leader started after the first one.
+        for stop in (lambda: self.stop_leader_group(process, discover), lambda: self.stop_descendant_groups(owned)):
+            try:
+                stop()
+            except RunError as exc:
+                errors.append(exc)
+        if errors or unlisted:
+            raise (errors + unlisted)[0]
+
+    def stop_leader_group(self, process, after_term=None):
         # A new session owns this group, including normal descendants even if the
         # leader has exited. Never terminate by executable name or caller's group.
         group_exists = self.signal_group(process.pid, signal.SIGTERM)
+        if after_term:
+            after_term()
         until = time.monotonic() + 1
         while group_exists and time.monotonic() < until:
             if self.child_exited(process) and not self.live_group_members(process.pid):
@@ -221,7 +342,7 @@ class _PosixOwnership:
                 time.sleep(.02)
                 remaining = self.live_group_members(process.pid)
             if remaining:
-                self.data["cleanup_live_pids"] = remaining
+                self.note_live(remaining)
                 raise RunError(f"Owned group {process.pid} still has live members after KILL: {remaining}",
                                125, "CLEANUP_FAILED")
         try:
@@ -433,7 +554,7 @@ _Ownership = _WindowsJobOwnership if os.name == "nt" else _PosixOwnership
 SUPERVISOR_SIGNALS = (signal.SIGINT, signal.SIGTERM) + ((signal.SIGBREAK,) if os.name == "nt" else ())
 
 
-def read_provider_error(stderr):
+def read_provider_error(stderr, prefix="ERROR:"):
     try:
         with stderr.open("rb") as stream:
             stream.seek(0, os.SEEK_END)
@@ -449,9 +570,9 @@ def read_provider_error(stderr):
     errors = []
     for line in reversed(tail.splitlines()):
         line = line.strip()
-        if not line.startswith("ERROR:"):
+        if not line.startswith(prefix):
             continue
-        error = line[len("ERROR:"):].lstrip()
+        error = line[len(prefix):].lstrip()
         if error and error not in errors:
             errors.append(error)
             if len(errors) == 3:
@@ -467,7 +588,7 @@ class Run:
         self.child = None
         self.node_repl_absent = False
         # Implementation and fix rounds outlast the half hour and 32 turns a review fits in.
-        write = (args.sandbox if provider == "codex" else args.mode) != "read-only"
+        write = (args.mode if provider == "claude" else args.sandbox) != "read-only"
         if args.timeout is None:
             args.timeout = 7200 if write else 1800
         if provider == "claude" and args.max_turns is None:
@@ -477,17 +598,21 @@ class Run:
         self.reservation = None
         self.schema = None
         self.prompt_text = None
+        self.envelope = {}
+        self.conversation_mismatch = False
+        self.tree = None
         self.shield = False
         self.data = dict(schema=1, provider=provider, run_id=self.run_id, pid=os.getpid(),
                          status="STARTING", started_at=time.time(), deadline_at=time.time() + args.timeout,
                          keep=bool(args.keep))
         self.ownership = _Ownership(self.data)
         self.env = os.environ.copy()
-        keys = ("OPENAI_API_KEY", "CODEX_API_KEY") if provider == "codex" else (
+        keys = {"codex": ("OPENAI_API_KEY", "CODEX_API_KEY"),
+                "antigravity": ("GEMINI_API_KEY", "GOOGLE_API_KEY")}.get(provider, (
             "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
             "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
-            "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
-        if provider == "codex" or args.auth != "inherit":
+            "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"))
+        if provider != "claude" or args.auth != "inherit":
             for key in keys:
                 self.env.pop(key, None)
 
@@ -523,9 +648,13 @@ class Run:
             if strict or self.ownership.strict_cleanup:
                 raise
             self.data["cleanup_warning"] = str(exc)
-            self.ownership.force_stop(process)
+            if process.returncode is None:
+                self.ownership.force_stop(process)
         finally:
             self.shield = False
+            # A reaped leader has released its pid: a later cleanup must not touch it again.
+            if process.returncode is not None:
+                self.child = None
         self.child = None
 
     def execute(self, argv, label, *, stdin=None, cwd=None, limit=None, env=None):
@@ -554,15 +683,16 @@ class Run:
                 raise Cancelled(deferred[0])
         return process.returncode, out, err
 
-    def probe(self, cli, flags, label):
+    def probe(self, cli, flags, label, stream="stdout"):
         rc, out, err = self.execute([cli, *flags], label, limit=self.args.preflight_timeout)
         if rc:
             raise RunError(f"Selected executable {cli} failed {label} (rc={rc}); inspect {err}. "
                            "No alternate installation was tried.", rc if 0 < rc < 126 else 2)
-        return out.read_text(encoding="utf-8", errors="replace")[:131072]
+        return (out if stream == "stdout" else err).read_text(encoding="utf-8", errors="replace")[:131072]
 
     def resolve_cli(self):
-        selected = self.args.cli or self.env.get(f"{self.provider.upper()}_BIN") or self.provider
+        selected = (self.args.cli or self.env.get(f"{self.provider.upper()}_BIN")
+                    or CLI_NAMES.get(self.provider, self.provider))
         cli = shutil.which(selected)
         if not cli:
             raise RunError(f"Selected executable not found or not executable: {selected}", 127)
@@ -575,12 +705,16 @@ class Run:
             raise RunError(f"Selected executable {cli} returned no version", 2)
         self.save(cli_version=version[0][:160])
         flags = ["exec", "--help"] if self.provider == "codex" else ["--help"]
-        help_text = self.probe(cli, flags, "capabilities")
-        required = ("--ephemeral", "--sandbox", "--model", "--output-last-message") if self.provider == "codex" else (
+        # agy prints its help on stderr.
+        help_text = self.probe(cli, flags, "capabilities", "stderr" if self.provider == "antigravity" else "stdout")
+        required = {"codex": ("--ephemeral", "--sandbox", "--model", "--output-last-message"), "antigravity": (
+            # The trailing space keeps --print-timeout and --model from standing in.
+            "--print ", "--mode ", "--model", "--output-format", "--print-timeout", "--sandbox", "--settings",
+            "--disable-slash-commands", "--dangerously-skip-permissions")}.get(self.provider, (
             "--no-session-persistence", "--output-format", "--permission-mode",
             "--allowedTools", "--disallowedTools", "--tools", "--strict-mcp-config", "--mcp-config",
-            "--model", "--disable-slash-commands", "--no-chrome")
-        if self.args.effort and self.provider == "claude":
+            "--model", "--disable-slash-commands", "--no-chrome"))
+        if self.args.effort and self.provider != "codex":
             required += ("--effort",)
         missing = [flag for flag in required if flag not in help_text]
         if self.provider == "claude" and "--max-turns" not in help_text and not self.max_turns_supported(cli):
@@ -693,6 +827,23 @@ class Run:
             if a.review:
                 argv += ["review"]
             return argv, None
+        if self.provider == "antigravity":
+            argv = [cli, "--model", a.model, "--output-format", "stream-json", "--print-timeout", "0s",
+                    "--disable-slash-commands"]
+            if a.effort:
+                argv += ["--effort", a.effort]
+            if a.sandbox == "danger-full-access":
+                # This flag bypasses the terminal sandbox even next to --sandbox.
+                return argv + ["--dangerously-skip-permissions"], a.cd
+            settings = {"toolPermission": "proceed-in-sandbox", "enableTerminalSandbox": True}
+            if a.sandbox == "read-only":
+                settings["permissions"] = {"deny": ["write_file(*)"]}
+            path = self.root / "settings.json"
+            path.write_text(json.dumps(settings), encoding="utf-8")
+            argv += ["--sandbox", "--settings", str(path)]
+            if a.sandbox == "workspace-write":
+                argv += ["--mode", "accept-edits"]
+            return argv, a.cd
         tools = ["Read", "Grep", "Glob", "Bash"]
         allowed = ["Read", "Grep", "Glob", *[f"Bash(git {verb} *)" for verb in (
             "diff", "status", "show", "log", "rev-parse", "merge-base", "grep")], "Bash(rg *)"]
@@ -767,6 +918,146 @@ class Run:
         rendered = payload if isinstance(payload, str) else json.dumps(payload, indent=2, sort_keys=True)
         self.result.write_text(rendered + "\n", encoding="utf-8")
 
+    def antigravity_prompt(self):
+        text = self.prompt_text
+        if text is None:
+            # agy reads no prompt from stdin; an owned child copies it under the deadline.
+            copy = f"import sys; sys.stdout.buffer.write(sys.stdin.buffer.read({ARGUMENT_PROMPT_BYTES + 1}))"
+            out = self.root / "prompt.stdout"
+            try:
+                rc, _, _ = self.execute([sys.executable, "-c", copy], "prompt", stdin=sys.stdin)
+                if rc:
+                    raise RunError(f"Could not read the prompt from stdin (rc={rc}); nothing was run")
+                text = out.read_bytes().decode("utf-8", errors="replace")
+            finally:
+                # The prompt is not a log: empty rather than remove, the receipt names the path.
+                try:
+                    out.write_bytes(b"")
+                except OSError:
+                    pass
+        if not text.strip():
+            raise RunError("Empty prompt")
+        if len(text.encode("utf-8")) > ARGUMENT_PROMPT_BYTES:
+            raise RunError(f"Prompt exceeds {ARGUMENT_PROMPT_BYTES} bytes: agy takes it only as an argument. "
+                           "Put the material in a file inside --cd and name it in a shorter prompt.")
+        # agy has no system-prompt flag, so the request for a full answer leads the prompt.
+        return f"--print={AGENT_REQUEST}\n\n{text}"
+
+    def tree_state(self, known=False):
+        # Sandboxed commands may still write inside the workspace. None when --cd is no
+        # git work tree at entry; a work tree that cannot be read is never a pass.
+        def query(*arguments):
+            remaining = self.deadline - time.monotonic()
+            output = tempfile.TemporaryFile(dir=self.root)
+            try:
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(arguments, 0)
+                done = subprocess.run([*GIT_SNAPSHOT, *arguments], cwd=self.args.cd or None, timeout=remaining,
+                                      stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired as exc:
+                output.close()
+                raise RunError("The workspace check exceeded the run deadline", 124, "TIMEOUT") from exc
+            except OSError:
+                output.close()
+                return None, None
+            output.seek(0)
+            return done.returncode, output
+
+        code, output = query("rev-parse", "--is-inside-work-tree")
+        inside = code == 0 and output.read(16).strip() == b"true"
+        if output:
+            output.close()
+        if not inside and not known:
+            self.data["tree_check"] = "skipped: not a git work tree"
+            return None
+        digest, status = hashlib.sha256(), b""
+        # HEAD, the index against it, the files against the index, and every path.
+        for arguments in (("rev-parse", "HEAD"), (*GIT_SNAPSHOT_DIFF, "--cached"), GIT_SNAPSHOT_DIFF,
+                          ("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")):
+            code, output = query(*arguments) if inside else (None, None)
+            # An unborn HEAD fails rev-parse; every other query must succeed.
+            if output is None or (code and arguments[0] != "rev-parse"):
+                if output:
+                    output.close()
+                self.data["tree_check"] = "unverified"
+                raise RunError(f"The workspace could not be verified: git {arguments[0]} failed in "
+                               f"{self.args.cd or os.getcwd()}", 1)
+            with output:
+                digest.update(f"{arguments[0]} {code}\0".encode())
+                if arguments[0] == "status":
+                    status = output.read()
+                    digest.update(status)
+                else:
+                    for block in iter(lambda: output.read(1 << 20), b""):
+                        digest.update(block)
+        return digest.hexdigest(), status
+
+    def antigravity_envelope(self, stdout):
+        init = {}
+        try:
+            with stdout.open(encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    try:
+                        event = json.loads(line)
+                    except (ValueError, RecursionError):
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    if event.get("event") == "init" and isinstance(event.get("init"), dict):
+                        # A result belongs to the init before it: a later attempt starts over.
+                        init = dict(event["init"], conversation_id=event.get("conversation_id"))
+                        self.envelope = {}
+                    elif event.get("event") == "result" and isinstance(event.get("result"), dict):
+                        self.envelope = event["result"]
+        except OSError:
+            pass
+        started, finished = init.get("conversation_id"), self.envelope.get("conversation_id")
+        self.conversation_mismatch = bool(started and finished and started != finished)
+        # agy validates --effort and does not echo it: the value is the one requested,
+        # recorded once an init event shows the selection was accepted.
+        effort = init and self.args.effort
+        for key, value in (("model", init.get("model")), ("reasoning_effort", effort),
+                           ("reasoning_effort_source", effort and "requested"),
+                           ("denied_actions", self.envelope.get("denied_actions")),
+                           ("conversation_id", started or finished)):
+            if value:
+                self.data[key] = value
+        error = self.envelope.get("error")
+        return error.strip().splitlines()[0][:300] if isinstance(error, str) and error.strip() else ""
+
+    def antigravity_result(self):
+        envelope = self.envelope
+        if not envelope:
+            raise RunError("Antigravity returned no result event; inspect the run stdout", 4, "MISSING")
+        if self.conversation_mismatch:
+            raise RunError("Antigravity's result names another conversation than its init event; "
+                           "inspect the run stdout", 4, "MISSING")
+        if envelope.get("status") != "SUCCESS":
+            error = self.data.get("provider_error")
+            raise RunError(f"Antigravity reports status {envelope.get('status')!r}"
+                           f"{f': {error}' if error else ''}; inspect the run stdout", 1)
+        denied = envelope.get("denied_actions")
+        if denied:
+            # A tool call that needs a permission prompt is denied headlessly and ends the turn, with exit 0.
+            names = sorted({f"{item.get('action')} ({item.get('display_name')})" for item in denied
+                            if isinstance(item, dict)}) if isinstance(denied, list) else []
+            raise RunError(f"Antigravity denied a tool call and ended the turn: {', '.join(names) or 'unnamed'}; "
+                           "result is incomplete (see run stdout)", 1)
+        usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else {}
+        self.save(usage={key: usage.get(key) for key in (
+            "input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens", "total_tokens")})
+        response = envelope.get("response")
+        if isinstance(response, str) and response.strip():
+            self.result.write_text(response, encoding="utf-8")
+        kept = f"; the complete answer is kept in {self.result}" if self.result.is_file() else ""
+        if self.data.get("tree_check") == "changed":
+            before, after = (set(state[1].decode("utf-8", errors="replace").split("\0")) for state in self.tree)
+            paths = sorted(after - before)[:10]
+            raise RunError("The read-only run modified the workspace: "
+                           + ("; ".join(paths) if paths else "contents of files already changed") + kept, 1)
+        if self.data.get("tree_check") == "unverified":
+            raise RunError("The read-only run left a workspace that could not be verified" + kept, 1)
+
     def reservation_untouched(self):
         # The reservation is ours only while it is still the empty file prepare() made.
         try:
@@ -783,7 +1074,16 @@ class Run:
     def record_settings(self):
         # codex exec prints the settings it runs with between two "--------" lines
         # at the top of stderr; a provider policy is checked against these two.
-        if self.provider != "codex" or self.data.get("phase") != "provider":
+        if self.data.get("phase") != "provider":
+            return
+        if self.provider == "antigravity" and "conversation_id" not in self.data:
+            # A run stopped by the deadline or a signal has usually printed its init event.
+            # Best effort: nothing here may keep the terminal receipt from being written.
+            try:
+                self.antigravity_envelope(Path(self.data["stdout"]))
+            except Exception:
+                pass
+        if self.provider != "codex":
             return
         try:
             with open(self.data["stderr"], encoding="utf-8", errors="replace") as handle:
@@ -839,7 +1139,12 @@ class Run:
         argv, cwd = self.command(cli)
         stdin = None
         prompt_file = None
-        if self.prompt_text is not None:
+        if self.provider == "antigravity":
+            argv.append(self.antigravity_prompt())
+            if self.args.sandbox == "read-only":
+                self.tree = [self.tree_state()]
+                self.save()
+        elif self.prompt_text is not None:
             if os.name == "nt":
                 # Both CLIs accept stdin prompts. A file avoids blocking on a full pipe
                 # before execute() can enforce the deadline, even for a huge prompt.
@@ -860,8 +1165,23 @@ class Run:
         else:
             rc, stdout, stderr = self.execute(argv, "provider", stdin=stdin, cwd=cwd)
         self.save(child_exit_code=rc)
+        if self.tree and self.tree[0]:
+            try:
+                self.tree.append(self.tree_state(known=True))
+            except RunError as exc:
+                if exc.status == "TIMEOUT":
+                    raise
+            else:
+                self.data["tree_check"] = "unchanged" if self.tree[0][0] == self.tree[1][0] else "changed"
+        if rc or self.provider == "antigravity":
+            if self.provider == "antigravity":
+                # Without a result event agy still says why on stderr, in lower case.
+                error = self.antigravity_envelope(stdout) or (rc and read_provider_error(stderr, "error:")) or ""
+                if error:
+                    self.data["provider_error"] = error
+            else:
+                error = read_provider_error(stderr)
         if rc:
-            error = read_provider_error(stderr)
             if error:
                 self.data["provider_error"] = error
             detail = f": {error}" if error else ""
@@ -870,6 +1190,8 @@ class Run:
                            "authentication and matching companion resources if required.", rc if rc > 0 else 128 - rc)
         if self.provider == "claude":
             self.claude_result(stdout)
+        if self.provider == "antigravity":
+            self.antigravity_result()
         if not self.result.is_file() or not self.result.read_bytes().strip():
             raise RunError("Provider exited successfully without a nonempty final result", 4, "MISSING")
         digest = hashlib.sha256(self.result.read_bytes()).hexdigest()
@@ -1015,6 +1337,11 @@ def main():
         p.error("--fast and --no-fast/--nofast are mutually exclusive")
     if provider == "claude" and args.max_turns is not None and args.max_turns < 1:
         p.error("--max-turns must be positive")
+    if provider == "antigravity" and os.name == "nt":
+        p.error("antigravity runs on macOS, Linux and WSL only: agy takes its prompt as an argument, "
+                "which a native Windows shim or command line cannot carry")
+    if provider == "antigravity" and args.network and args.sandbox != "danger-full-access":
+        p.error("--network is not supported: the agy sandbox has no network; fetch dependencies before the run")
     return Run(provider, args).run()
 
 

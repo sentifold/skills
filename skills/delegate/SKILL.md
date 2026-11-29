@@ -2,7 +2,7 @@
 name: delegate
 disable-model-invocation: true
 argument-hint: "<task>"
-description: "Opt-in workflow for Claude Code that takes one medium task — one PR in one repository — to a validated, reviewed, tested draft PR in two layers: the invoking session, on whatever model the person started it on, designs, writes the spec, judges the diff and lands; Codex, through the installed codex skill, reads the code, writes it, fixes it and gives the diff its second read. No lanes, no linked sessions, no reviewer fan-out. Use ONLY when the caller explicitly names `delegate` or invokes `/delegate`, or explicitly asks for this spec -> Codex writes -> the session reviews loop by description. It chains github-create-pr, review-agent's pass as its final gate, and the live-test executor the project profile names for the surface under change. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior. Explicit invocation in any language counts (e.g. 'прогони задачу через delegate'); a generic 'implement this' does not. A scope that needs several PRs, a second repository or a conditional gate stops and names `/orchestrate`."
+description: "Opt-in workflow for Claude Code that takes one medium task — one PR in one repository — to a validated, reviewed, tested draft PR in two layers: the invoking session, on whatever model the person started it on, designs, writes the spec, judges the diff and lands; the counterpart engine named in the invocation or the project profile, with no default — Codex through the installed codex skill, or Antigravity through the antigravity skill — reads the code, writes it, fixes it and gives the diff its second read. No lanes, no linked sessions, no reviewer fan-out. Use ONLY when the caller explicitly names `delegate` or invokes `/delegate`, or explicitly asks for this spec -> the counterpart writes -> the session reviews loop by description. It chains github-create-pr, review-agent's pass as its final gate, and the live-test executor the project profile names for the surface under change. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior. Explicit invocation in any language counts (e.g. 'прогони задачу через delegate'); a generic 'implement this' does not. A scope that needs several PRs, a second repository or a conditional gate stops and names `/orchestrate`."
 ---
 
 # Delegate
@@ -11,8 +11,20 @@ Take **one medium task** — one PR in one repository — to a **validated,
 reviewed, tested draft PR** on the project's base branch, in two layers and no
 more. The session the person invoked it in is the first: it decides the
 design, writes the spec, judges the diff, talks to the person and lands.
-Codex, through the installed `codex` skill, is the second: it reads the code,
-writes it, fixes it and gives the diff its second read. It is `orchestrate`
+The counterpart engine is the second: it reads the code, writes it, fixes it
+and gives the diff its second read: Codex through the installed `codex`
+skill, or Antigravity through the `antigravity` skill. **Its engine, model
+and effort have no default.** Each is taken, in this order: from the
+invocation, when the person names it there ("on neon", "через antigravity",
+"on codex", a model id, an effort); else from the project profile's "Provider
+policy"; else the session **asks** — at intake, one batched question for
+everything missing — and offers to create the profile
+(`.agents/project-workflow.md`, from the release's
+`templates/project-workflow.md`) with the answer written into its Provider
+policy, so the next run does not ask. It never falls back to Codex and never
+inserts a model. One run uses one counterpart, recorded with its model and
+effort in the scope record's `project_facts`. This file calls it Codex
+throughout. It is `orchestrate`
 for a scope that is a single lane: the same gates in the same order, without
 lanes, linked sessions or a reviewer fan-out, because the session is its own
 first reader and one fresh pass reads the whole change.
@@ -53,7 +65,7 @@ project's default behavior.
 
 `SKILL_DIR` is the real installed directory containing this file; `SKILLS_ROOT`
 is its parent. Resolve symlinks. The sibling packages this workflow uses —
-`codex`, `github-create-pr` and `review-agent` — live under `SKILLS_ROOT`,
+`codex`, `antigravity`, `github-create-pr` and `review-agent` — live under `SKILLS_ROOT`,
 never in the target repository.
 
 `PROJECT_ROOT` is the session's own checkout (`git rev-parse --show-toplevel`),
@@ -88,15 +100,18 @@ consent boundary.
 | Where the design lands in the code, and what is wrong with it | Codex | one read-only run |
 | Implementation, fixes included | Codex | a write handoff from a spec the session writes; by hand only a trivial edit (a word, a caption, a conflict resolution, a one-line revert) or a few lines that change no behavior, ten at most, noted in the scope record |
 | The second read of the diff | Codex | a read-only run of its own, in a fresh context |
-| The final review of the whole change | a `review-orchestrator` subagent of the session | `review-agent`'s pass, with a Codex leg of its own |
+| The final review of the whole change | a `review-orchestrator` subagent of the session | `review-agent`'s pass, with a counterpart leg of its own |
 | A hands-on live run or probe | a subagent of the session | the executor the profile names for the surface |
 
-Read the `codex` skill's [`SKILL.md`](../codex/SKILL.md) and its
-[runtime findings](../codex/references/runtime-findings.md) once, before the
-first run: the helper requires an explicit `--model`, `--cd` naming
+Read the counterpart skill's `SKILL.md` and runtime findings once, before the
+first run — [`codex`](../codex/SKILL.md) and its
+[findings](../codex/references/runtime-findings.md), or
+[`antigravity`](../antigravity/SKILL.md) and its
+[findings](../antigravity/references/runtime-findings.md), whose helper takes
+the same flags: the helper requires an explicit `--model`, `--cd` naming
 `PROJECT_ROOT` and an absolute, unused `--out` path. The model and effort
-come from the person's instruction for this run, else the profile's "Provider
-policy", else **ask**; never a hardcoded model, a lower effort or a wider
+come in the order above — the invocation, the profile's "Provider policy",
+else **ask**; never a hardcoded model, a lower effort or a wider
 sandbox to make a run pass. A run that came out on a cheaper tier than the
 one chosen, or whose receipt cannot name its model, is `degraded:`, not a
 pass.
@@ -163,14 +178,15 @@ Scope record
 - done_proof: <the checks that mean done>
 - base: <the base branch, and the SHA the branch leaves it at>
 - size: <appended at the Design gate: the surfaces touched, roughly how many lines>
-- project_facts: <profile read, or the base/checks/executors derived without one>
+- project_facts: <profile read, or the base/checks/executors derived without one; the counterpart's engine, model and effort, and where each came from>
 ```
 
 The record is append-only: a scope change is an amendment carrying the
 person's approval, never a silent rewrite.
 
 Ask the person now only what the design cannot start without — which of two
-readings of the task is meant. Everything else of theirs waits for the Design
+readings of the task is meant, and the counterpart's engine, model and effort
+where neither the invocation nor the profile names them, in one question. Everything else of theirs waits for the Design
 run and reaches them once, with what the run found.
 
 **Adopting existing work.** Invoked on a diff that already exists, freeze
@@ -236,7 +252,8 @@ Spec
 ```
 
 Launch the write run (`--sandbox workspace-write`, `--cd` at `PROJECT_ROOT`,
-`--network` only when the checks need it) in the background and end the turn.
+`--network` only when the checks need it; with `antigravity`, which has none,
+fetch what they need first) in the background and end the turn.
 Paths that sandbox keeps read-only — the runtime findings list them — are
 asked for as a diff between markers, which the session applies. When the run
 returns, read its report and confirm the tree holds what the spec named and
@@ -356,11 +373,12 @@ the checks, the delta read — before the retest.
      the whole change (`<base-sha>...HEAD`), by one fresh `review-orchestrator`
      subagent that
      has seen neither the spec nor the rounds. It picks the lenses the
-     change calls for, inspects them itself and runs a Codex leg of its own
+     change calls for, inspects them itself and runs a counterpart leg of its own
      beside it. Invoking `delegate` is the person's word for this pass:
      spawn it with the Agent tool, never through the Skill tool, which
      refuses an explicit-only skill by design. Hand it the range, the profile,
-     the Codex model and effort this run resolved, what the two reads covered
+     the counterpart engine, model and effort this run resolved (the scope
+     record's `project_facts`), what the two reads covered
      with any range neither read, and the change's
      stated limitations. Its result is the whole
      report, opening with `REVIEW COMPLETE` or `REVIEW INCOMPLETE`, returned
@@ -391,7 +409,7 @@ the checks, the delta read — before the retest.
 | **Design** | One read-only Codex run has grounded and attacked the design before any new code — for adopted work after its code, recorded as `ran: adopted-existing-work` — and the person has answered what was theirs to decide | **stop & ask**, then revise the design |
 | **Code Review** | Codex's read and the session's read have both covered the whole change, every later delta has had a reader, the last round's checks are green, no confirmed in-scope finding is open, within the rounds allowed | **stop & ask** |
 | **Live Test** | `not-applicable:` with its reason when no runtime surface is touched; otherwise the smoke or full exercise chosen returns a decisive `pass` under a clean state | **stop & ask**, then fix through a round and retest |
-| **Final Review** | `review-agent`'s pass returned `REVIEW COMPLETE` on the head it read, on the session's model with its Codex leg; every later delta has had a round's read, and no confirmed finding is open | fix through a round; on `REVIEW INCOMPLETE` **stop & ask** |
+| **Final Review** | `review-agent`'s pass returned `REVIEW COMPLETE` on the head it read, on the session's model with its counterpart leg; every later delta has had a round's read, and no confirmed finding is open | fix through a round; on `REVIEW INCOMPLETE` **stop & ask** |
 | **Readiness floor** | The profile's floor on the final pushed head | fix through a round while one is left, then run it again; else **stop & ask** |
 
 Record every gate with a tagged status — `ran:`, `not-applicable:`,
@@ -406,8 +424,9 @@ Stop and ask the person when:
   from what they asked for
 - the task turns out larger than one PR, or reaches a conditional gate of the
   profile
-- the profile names no Codex model and they have not chosen one, or Codex
-  stays unreachable after a re-probe
+- neither the invocation nor the profile names the counterpart's engine,
+  model or effort and they have not answered, or Codex stays unreachable
+  after a re-probe
 - the Design, Code Review or Live Test gate fails, the final review returns
   `REVIEW INCOMPLETE`, or a check the project requires cannot run
 - the rounds are spent with work still needed
@@ -435,7 +454,7 @@ Report the smallest honest summary:
 - each gate's tagged status: the Design run's verdict, the rounds used and
   what each read found, the Live Test tier with the state cleared for it, the
   final review's verdict with the model each leg ran on, the floor's head and
-  result, and the effective Codex model
+  result, and the counterpart engine with its effective model
 - what was not exercised, and any open decision or risk
 - elapsed wall clock, and the longest single wait with what it waited on
 
