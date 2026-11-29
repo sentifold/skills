@@ -32,9 +32,9 @@ finished results, validating evidence, and communicating meaningful changes.
 Do not repeatedly poll unchanged state or use an unbounded shell `until` loop.
 Where the runtime blocks a foreground `sleep` and exposes no wait tool
 (observed in every pass of one orchestrate run), each bounded call is one
-script run that rereads the provider receipt's `status` every five seconds,
+script run that rereads every running provider receipt's `status` every five seconds,
 waiting with Python's `threading.Event().wait(5)` rather than the shell's
-`sleep`, and returns at a terminal status or after 60 seconds.
+`sleep`, and returns when any reaches a terminal status or after 60 seconds.
 Run capacity-limited work in waves and release only children owned by this run
 when the runtime supports it.
 

@@ -20,9 +20,10 @@ invoked it in is the **driver** — intake, the Design gate, the whole-scope
 gates and landing — and every lane is a **linked session** of its own, in its
 own worktree, that implements, reviews and tests its slice and reports back;
 its reviewers and executors are its subagents. The other engine, for
-independent validation and review, is the counterpart the invocation or the
-project profile names: Codex through the installed `codex` skill, or
-Antigravity through the `antigravity` skill.
+independent validation and writing, is the counterpart the invocation or the
+project profile names — Codex through the installed `codex` skill, or
+Antigravity through the `antigravity` skill — and the review engines, the
+counterpart alone unless others are named, give the independent reviews.
 
 **What this file optimizes.** Time to a landed, verified PR at constant
 rigor, and the return on every token spent: a token goes where it buys
@@ -261,8 +262,8 @@ tasks follow the default "smallest direct change" behavior, not this ceremony.
   [bounded lifecycle](../review-agent/references/lifecycle.md) (bounded calls
   of at most 60 seconds, retained handles, a fixed overall deadline) and the
   bounded-wait tooling the project profile names, not a hand-rolled `until`
-  loop. Probe an ephemeral cross-provider run through the counterpart skill's
-  watcher, never a blind poll. Before calling a slow producer stalled,
+  loop. Probe an ephemeral cross-provider run through the watcher of the
+  engine that owns it (never `codex-watch` on an Antigravity log), never a blind poll. Before calling a slow producer stalled,
   check its actual progress (the profile records platform-specific probes for
   its own artifacts); a failed probe proves neither progress nor a stall, and
   a healthy producer is never stopped on directory metadata alone.
@@ -300,7 +301,8 @@ the run works in and an absolute, unused output path.
 **The review engines** give the cross-provider read at every review step:
 one or more of `codex`, `antigravity`. When nothing names them they are the
 counterpart alone — derived from the choice already made, not a default
-engine. They, and each one's model and effort, resolve in the same order: the
+engine; named, they are exactly those named and need not include the
+counterpart. They, and each one's model and effort, resolve in the same order: the
 invocation ("write on codex, review on both", "ревью обоими", "review on
 codex and neon"), then the profile's `Review engines:` line with a leg line
 per engine, else the same batched question; never a fallback, never an
@@ -318,14 +320,17 @@ cannot report its effective model, is `degraded:`, not a pass.
 **An auth or proxy failure from a provider helper is not a permanent verdict.**
 A proxy or account can start refusing every key mid-session and recover on its
 own hours later, taking the cross-provider leg away only for as long as nobody
-retries. **Re-probe before declaring a run single-engine**, and again before
+retries. **Re-probe before declaring an engine's leg missing**, and again before
 closure: one throwaway call is enough (`--effort low --no-search "Reply with
-exactly: AUTH_OK"` through the counterpart helper). A run that reported
-single-engine at 12:00 and never retried spent the whole afternoon degraded
-for nothing. The counterpart helper's own platform traps are documented in its
-skill; the project profile records any proxy-specific symptom.
+exactly: AUTH_OK"` through the helper of the engine that failed; another
+engine's answer proves nothing about it). A run that reported
+an engine missing at 12:00 and never retried spent the whole afternoon degraded
+for nothing. Each helper's own platform traps are documented in its
+skill; the project profile records any proxy-specific symptom. Every retry
+goes to the engine whose job failed, and on an unchanged snapshot only the
+missing leg is run again: completed legs are kept.
 
-When the counterpart is genuinely unreachable, the Design gate has the same
+When the counterpart or a named review engine is genuinely unreachable, the Design gate has the same
 problem the Final Review gate does, and the same answer: an own-engine
 substitute is a **degraded** pass, not a pass. Record it as
 `blocked: cross-provider unavailable — <reason>`, say so in the PR body, and
@@ -620,12 +625,15 @@ not edit the tree while a leg reads it. Run both legs:
 2. An independent cross-provider review focused on the area of risk, one
    per review engine: the lane runs each **review engine's skill**, read-only
    (`--review` with `codex`), with its own output file, launched in the same
-   message as the native reviewers. Two read-only runs may share the lane's
-   checkout, since neither writes; it must hold still while an `antigravity`
-   run reads. The gate passes only when every named review engine's run ended
-   with a `DONE` receipt: a failed or missing leg is `blocked:` or
-   `degraded:` on the terms above, never dropped, and the lane dedupes and
-   verifies the candidates of all legs together. Reviewers receive the
+   message as the native reviewers. The legs may share the lane's checkout,
+   which must hold still while they read, but an `antigravity` read-only run
+   can still write through a shell command and is only caught afterwards: if
+   its receipt is `FAILED` with `tree_check: changed`, the sibling legs that
+   read the same checkout during that run are not coverage either, and all
+   are repeated on a clean snapshot. The gate passes only when every named
+   review engine's run ended with a `DONE` receipt: a failed or missing leg
+   is `blocked:` or `degraded:` on the terms above, never dropped, and the
+   lane dedupes and verifies the candidates of all legs together. Reviewers receive the
    intended behavior, the exact diff and the relevant project constraints,
    without being steered to rubber-stamp
    an implementation.
@@ -656,10 +664,12 @@ minutes" took 34 to 76 calls and 10 to 18 minutes, the two longest only
 after the lane's wrap-up while a restack waited, one of them calling itself
 within budget at 49 calls; one told to stop at its 40th call returned at 40).
 
-If a named surface is not model-invocable in the lane's session, run that
+If a named native review surface is not model-invocable in the lane's session, run that
 leg in the lane's own form (a spawned subagent or the lane's own pass over the
 exact diff) and record the substitution — availability never cancels a leg,
-and no leg satisfies another.
+and no leg satisfies another. This never applies to a named review engine: a
+native read cannot stand in for it, so an unavailable one parks the lane with
+that engine named and the other legs' results kept.
 
 **Launch every leg that runs together, in one message, as background runs** — they
 are independent reads of the same diff; running them back-to-back is a
@@ -685,7 +695,7 @@ restack carried in, which `git diff <reviewed-head>..HEAD` would hand the
 reviewer as if they were fixes. The lane verifies what
 they find; fixing it starts no further round, and those last fixes reach the
 Final Review as a range no first-order pass read.
-If a pass comes back `blocked`, the two reviews
+If a pass comes back `blocked`, any two reviews
 conflict on a material point, or fixing a finding needs a broader redesign than
 the finding names, that is a **Code Review gate failure — stop and ask**.
 
@@ -968,7 +978,8 @@ in circles). A
 **`REVIEW INCOMPLETE` report also fails the Final Review gate**: if a review leg couldn't finish
 (a backend not logged in, a rate limit, a timeout), do **not** treat the
 degraded result as a pass — **stop and ask** the user how to proceed (accept
-the single-engine result, fix the cause and re-run, or abort). `REVIEW
+the partial coverage, naming the engines that completed and the one missing,
+fix the cause and re-run that leg, or abort). `REVIEW
 COMPLETE` is a coverage statement, not a claim of zero findings; an accepted
 `INCOMPLETE` stays visible in the PR body and at closure.
 
@@ -1045,7 +1056,7 @@ above it.
 | **Live Test** | per PR | Risk-sized (`not-applicable:` / boot smoke / full exercise, reason recorded); clean-state executor returns a decisive `pass`; no central assertion is `needs-human` | **stop & ask**, then fix, read the fix delta, retest |
 | **Platform** | per scope, conditional | Simulator/emulator boot/render via the profile's host executor when the change reaches a profile-defined host surface, plus a real-device run for hardware-only questions (performance, memory, GPU features, touch); otherwise `not-applicable:` | **stop & ask**, then fix & re-run |
 | **Performance** | per scope, conditional | Before/after capture via the profile's profiling route when the change touches a performance-critical surface; no unjustified p95/p99/hitch regression | **stop & ask** with both captures |
-| **Final Review** | whole scope, once per repo | Delivered work matches the intake scope record; `review-agent` returns `REVIEW COMPLETE` with both strong-model legs complete | **stop & ask**, then fix & re-run |
+| **Final Review** | whole scope, once per repo | Delivered work matches the intake scope record; `review-agent` returns `REVIEW COMPLETE` with its own pass and every resolved review engine's strong-model leg complete | **stop & ask**, then fix & re-run |
 | **Cross-Platform** | whole scope, conditional | Cross-platform parity via the profile's tooling when the change has cross-platform risk *and* a remote target is reachable; otherwise `not-applicable:` / `waived:` | **stop & ask**, then fix & re-run |
 
 New output always uses the gate names. A project profile may record legacy gate
@@ -1186,7 +1197,7 @@ Stays serial, deliberately:
   lane becomes the long pole.
 
 Launch each background cross-provider run as one backgrounded call with its
-own output file and probe it through that counterpart skill's watcher rather
+own output file and probe it through its own engine's watcher rather
 than polling blindly.
 
 ## Stop conditions
@@ -1195,14 +1206,14 @@ Checkpoint and ask the user when:
 - the scope, owner, or "done" proof is ambiguous
 - a lane session cannot be started, ends a turn without its state line, stops
   answering messages, or its worktree or branch is gone
-- neither the invocation nor the project profile names the counterpart's engine, model or effort, and the user has not answered
+- neither the invocation nor the project profile names the engine, model or effort of the counterpart or of a review engine, and the user has not answered
 - any gate fails or a review pass is `blocked`
 - a performance-critical surface was touched but a comparable before/after
   capture cannot be produced (no scenario reproduces the load) and the gap is
   not waived
 - a performance-critical surface was touched but the user has not explicitly
   approved the profiling route for the scope
-- the two per-step reviews conflict on a material point
+- any two per-step reviews conflict on a material point
 - the work needs materially more PRs (or wider surface) than planned
 - the delivered work drifts from the scope record (a missing outcome or an
   unrequested surface) with no approved amendment
@@ -1289,7 +1300,7 @@ names live under `PROJECT_ROOT`.
 - cross-provider design validation: the **counterpart skill**
   (`codex` or `antigravity`, as resolved at intake)
 - cross-provider second review: each **review engine's skill** (the
-  counterpart alone unless more were named)
+  counterpart alone unless review engines were named; they need not include it)
 - implementation: the lane session, through a counterpart write
   handoff, in its own worktree
 - per-step native review / simplification: in the lane — three grouped
@@ -1326,7 +1337,7 @@ Lane brief
 - new tests: <each approved scenario by name, and their count>
 - standing rules: <the rules of the project's instructions and of the person's own, their words in this run included, that bear on this lane — e.g. which tests need whose approval and how to ask for it>
 - counterpart: <the scope record's counterpart: skill (`codex` or `antigravity`), model and effort; the sandbox; with `codex`, `--network` when the tests need it; with `antigravity`, what the lane fetches before a handoff>
-- review engines: <the scope record's review engines: skill, model and effort of each; the counterpart alone unless more were named>
+- review engines: <the scope record's review engines: skill, model and effort of each; the counterpart alone unless review engines were named, and then exactly those>
 - runtime: <desktop | HAPI>; in HAPI, branch: <the lane's whole branch name>, start ref: <the sha the branch starts at: the base, or the driver's commit of adopted work>
 - driver: <this session's id (`get_session` with `self`, or `$HAPI_SESSION_ID`), where every changed state line goes; its PROJECT_ROOT, for the run's evidence paths>
 - rules: read `<SKILL_DIR>/SKILL.md`, "Running a lane", before anything else; then the profile, AGENTS.md and the laws from your own worktree

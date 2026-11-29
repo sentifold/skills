@@ -99,7 +99,7 @@ namespace away a shared authentication session.
 - Counterpart for a Claude Code driver: ask.
 - Codex leg: ask.
 - Claude leg: ask.
-- CLI selection: default.
+- CLI selection: default for every engine.
 
 With `ask` on a line, every run stops at that question unless its invocation
 answers it: nothing here has a default. A maintainer who wants unattended
@@ -115,12 +115,20 @@ workflows then use the `antigravity` skill:
 - Antigravity leg: model `gemini-4-neon`, effort `xhigh` for design validation
   and review, `high` for implementation handoffs.
 
-One engine can write while both review, since each finds what the other
-misses: keep the counterpart and both leg lines and add
-
-- Review engines: codex, antigravity.
-
 That split follows public benchmarks of Gemini 4 Neon, where `xhigh` gained
 about a point over `high` (Intelligence Index 61 against 60, CursorBench
 65.4% against 63.7%) for about 40% more time per task. It is an example
 policy; the helper applies no default.
+
+One engine can write while both review, since each finds what the other
+misses. The policy then carries both leg lines:
+
+- Counterpart for a Claude Code driver: antigravity.
+- Review engines: codex, antigravity.
+- Codex leg: model `gpt-6.2-astra`, effort `xhigh`.
+- Antigravity leg: model `gemini-4-neon`, effort `xhigh` for design validation
+  and review, `high` for implementation handoffs.
+
+The two may also be disjoint (`Counterpart: codex`, `Review engines:
+antigravity`): the reviews are then the native pass and Antigravity's, with
+no Codex review added. A CLI selection is written per engine.

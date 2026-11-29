@@ -128,13 +128,20 @@ Name the counterpart engine and the exact model and effort per cross-provider
 leg; nothing here has a default, the helpers refuse to run without a model,
 and a run asks the person for whatever this section leaves out.
 
-- Codex leg: model `<exact model id>`, effort `<effort>`.
 - Claude leg: model `<exact model id>`, effort `<effort>`.
+- Codex leg: model `<exact model id>`, effort `<effort>`.
+- Antigravity leg: model `<exact model id, for example gemini-4-neon>`,
+  effort `<effort, for example xhigh for design validation and review and
+  high for implementation handoffs>`.
+- Counterpart for a Claude Code driver: `<codex or antigravity>`, the engine
+  that validates designs and writes; without this line every `orchestrate`
+  and `delegate` run asks.
 - Review engines: `<codex, antigravity, or both; delete the line for the
-  counterpart alone>`: the engines that review, each with a leg line.
-- Counterpart for a Claude Code driver: `<codex or antigravity>`; without
-  this line every run asks. With `antigravity`, an `Antigravity leg:` line of
-  the same form replaces the Codex one: for example model `gemini-4-neon`,
-  effort `xhigh` for design validation and review and `high` for
-  implementation handoffs.
-- CLI selection: `<value the helper's --cli accepts, or "default">`.
+  counterpart alone>`, the engines that review for a Claude Code driver.
+  They need not include the counterpart.
+- CLI selection: `<per engine, the value its helper's --cli accepts, or
+  "default">`.
+
+Keep a leg line for the counterpart and for every review engine, both the
+Codex and the Antigravity line when both engines are used, and delete the
+leg line of an engine nothing names.

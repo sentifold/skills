@@ -2,7 +2,7 @@
 name: delegate
 disable-model-invocation: true
 argument-hint: "<task>"
-description: "Opt-in workflow for Claude Code that takes one medium task — one PR in one repository — to a validated, reviewed, tested draft PR in two layers: the invoking session, on whatever model the person started it on, designs, writes the spec, judges the diff and lands; the counterpart engine named in the invocation or the project profile, with no default — Codex through the installed codex skill, or Antigravity through the antigravity skill — reads the code, writes it, fixes it and gives the diff its second read. No lanes, no linked sessions, no reviewer fan-out. Use ONLY when the caller explicitly names `delegate` or invokes `/delegate`, or explicitly asks for this spec -> the counterpart writes -> the session reviews loop by description. It chains github-create-pr, review-agent's pass as its final gate, and the live-test executor the project profile names for the surface under change. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior. Explicit invocation in any language counts (e.g. 'прогони задачу через delegate'); a generic 'implement this' does not. A scope that needs several PRs, a second repository or a conditional gate stops and names `/orchestrate`."
+description: "Opt-in workflow for Claude Code that takes one medium task — one PR in one repository — to a validated, reviewed, tested draft PR in two layers: the invoking session, on whatever model the person started it on, designs, writes the spec, judges the diff and lands; the counterpart engine named in the invocation or the project profile, with no default — Codex through the installed codex skill, or Antigravity through the antigravity skill — reads the code, writes it and fixes it, and the review engines, the counterpart alone unless others are named, give the diff its second read. No lanes, no linked sessions, no reviewer fan-out. Use ONLY when the caller explicitly names `delegate` or invokes `/delegate`, or explicitly asks for this spec -> the counterpart writes -> the session reviews loop by description. It chains github-create-pr, review-agent's pass as its final gate, and the live-test executor the project profile names for the surface under change. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior. Explicit invocation in any language counts (e.g. 'прогони задачу через delegate'); a generic 'implement this' does not. A scope that needs several PRs, a second repository or a conditional gate stops and names `/orchestrate`."
 ---
 
 # Delegate
@@ -11,9 +11,9 @@ Take **one medium task** — one PR in one repository — to a **validated,
 reviewed, tested draft PR** on the project's base branch, in two layers and no
 more. The session the person invoked it in is the first: it decides the
 design, writes the spec, judges the diff, talks to the person and lands.
-The counterpart engine is the second: it reads the code, writes it, fixes it
-and gives the diff its second read: Codex through the installed `codex`
-skill, or Antigravity through the `antigravity` skill. **Its engine, model
+The counterpart engine is the second: it reads the code, writes it and fixes
+it, and with the review engines gives the diff its second read: Codex
+through the installed `codex` skill, or Antigravity through the `antigravity` skill. **Its engine, model
 and effort have no default.** Each is taken, in this order: from the
 invocation, when the person names it there ("on neon", "через antigravity",
 "on codex", a model id, an effort); else from the project profile's "Provider
@@ -111,12 +111,14 @@ consent boundary.
 | The final review of the whole change | a `review-orchestrator` subagent of the session | `review-agent`'s pass, with a leg per review engine |
 | A hands-on live run or probe | a subagent of the session | the executor the profile names for the surface |
 
-Read the counterpart skill's `SKILL.md` and runtime findings once, before the
-first run — [`codex`](../codex/SKILL.md) and its
-[findings](../codex/references/runtime-findings.md), or
+Read the `SKILL.md` and runtime findings of the counterpart and of every
+review engine once, before its first run —
+[`codex`](../codex/SKILL.md) and its
+[findings](../codex/references/runtime-findings.md),
 [`antigravity`](../antigravity/SKILL.md) and its
-[findings](../antigravity/references/runtime-findings.md), whose helper takes
-the same flags: the helper requires an explicit `--model`, `--cd` naming
+[findings](../antigravity/references/runtime-findings.md). The two helpers
+share most flags, not all: Antigravity has no `--review` and no `--network`,
+and each run is followed with its own engine's watcher. Each helper requires an explicit `--model`, `--cd` naming
 `PROJECT_ROOT` and an absolute, unused `--out` path. The model and effort
 come in the order above — the invocation, the profile's "Provider policy",
 else **ask**; never a hardcoded model, a lower effort or a wider
@@ -139,7 +141,9 @@ once, narrower, on the same model; an auth or proxy failure is re-probed with
 one throwaway call (`--effort low --no-search "Reply with exactly: AUTH_OK"`)
 before it is believed. If Codex stays unreachable, stop and ask: this workflow
 has no single-engine form, and the session writing the code itself is the run
-this file exists to prevent.
+this file exists to prevent. The same holds for each review engine, probed
+and retried through its own helper: a named review engine that stays
+unreachable is a stop that names it, with the other reads kept.
 
 ## The session's context
 
@@ -168,7 +172,7 @@ how:
   started with `&`, which wakes no one, and never a poll loop of turns. The
   helper's own deadline bounds a Codex run, and every other long check gets
   one of its own: a background launch supplies the wake-up, not the bound. A
-  quiet Codex run is checked through the skill's watcher before it is called
+  quiet Codex run is checked through its own engine's watcher before it is called
   stalled, and never stopped on silence.
 
 ## The loop
@@ -193,8 +197,9 @@ The record is append-only: a scope change is an amendment carrying the
 person's approval, never a silent rewrite.
 
 Ask the person now only what the design cannot start without — which of two
-readings of the task is meant, and the counterpart's engine, model and effort
-where neither the invocation nor the profile names them, in one question. Everything else of theirs waits for the Design
+readings of the task is meant, and the engine, model and effort of the
+counterpart and of every review engine where neither the invocation nor the
+profile names them, in one question. Everything else of theirs waits for the Design
 run and reaches them once, with what the run found.
 
 **Adopting existing work.** Invoked on a diff that already exists, freeze
@@ -275,8 +280,9 @@ resume note, as the runtime findings say, and is the same round.
 A round reads a tree that holds still. Run the formatters the project
 requires, stage what Codex left (`git add -A`) and commit nothing yet, so
 that `git diff --cached` is exactly what no one has read: the whole change in
-the first round, the delta after it. Then start three things in one message,
-and edit nothing while they run:
+the first round, the delta after it. Then start these in one message — the
+checks, one read per review engine, the session's own — and edit nothing
+while they run:
 
 1. **The checks** the spec named, run by the session itself: never trust a
    "tests passed" claim. A failure is a finding like any other; what needs a
@@ -310,13 +316,18 @@ three letters apart in an access list).
 Verify every candidate of either read against the code before acting on it —
 CONFIRMED, PLAUSIBLE or REFUTED, each with the line that decides it; a claim
 about what an outside service does stays PLAUSIBLE until probed or cited.
-When the three are in, commit with proper attribution: on this branch a
-commit means read. The verified, in-scope findings become **one fix spec** in
+When all are in, and each named review engine's receipt is `DONE`, commit
+with proper attribution: on this branch a commit means read. A `FAILED`
+receipt whose answer survives in `result.txt` is not coverage: report that
+leg, and repeat it or stop. An Antigravity read can still write through a
+shell command and is only caught afterwards: when its receipt is `FAILED`
+with `tree_check: changed`, the other reads of that tree during its run are
+not coverage either, so restore the staged tree and repeat them all. The verified, in-scope findings become **one fix spec** in
 the same shape, Codex writes the next round, and its staged diff is **only
 the delta**: the session reads it for what the fixes broke or missed, not to
-confirm the list again, and Codex reads it too only when it is substantial or
-reaches code no reader has seen; the session's read alone certifies a small
-one.
+confirm the list again, and every review engine reads it too only when it is
+substantial or reaches code no reader has seen, on the same receipt terms;
+the session's read alone certifies a small one.
 
 **Three write rounds in all**, the first implementation included, unless the
 person names another number. Whatever changes behavior spends one: a review
@@ -328,12 +339,14 @@ third round settled the review's three findings with it).
 A change the person asks for after seeing
 the product is a round of its own, outside that count: their asking is its
 word. A trivial leftover the session fixes by hand. Work still needed when
-the rounds are spent, the two reads in conflict on a material point, or a fix
+the rounds are spent, a named review engine's read that cannot be had, any
+two reads in conflict on a material point, or a fix
 that needs a wider redesign than its finding names is a **Code Review gate
 failure — stop and ask**.
 
-The gate passes when both reads have covered the whole change, every later
-delta has had a reader, the last round's checks are green and no confirmed
+The gate passes when the session's read and every review engine's read have
+covered the whole change with a `DONE` receipt each, every later delta has
+had its readers, the last round's checks are green and no confirmed
 in-scope finding is open.
 
 ### 4 — Test under a clean state — **Live Test gate**
@@ -362,7 +375,7 @@ step that needs the person starts only when they say they are there. Any
 and ask**.
 
 A fix for a live finding is a round like any other — a spec, a Codex write,
-the checks, the delta read — before the retest.
+the checks, the delta read on the terms above — before the retest.
 
 ### 5 — Final review, floor, ready — **Final Review gate**
 
@@ -397,7 +410,7 @@ the checks, the delta read — before the retest.
 4. **Settle what they found.** The pass's findings are verified like any
    candidate, and the confirmed ones, a floor failure with them, are fixed
    through a round. The pass is not repeated for its own fixes: their delta
-   is read as any round's is. `REVIEW INCOMPLETE` is a **Final Review gate
+   is read as any round's is, by every review engine when it is substantial. `REVIEW INCOMPLETE` is a **Final Review gate
    failure — stop and ask**; `REVIEW COMPLETE` states coverage, not the
    absence of findings. The floor is unconditional: any commit after it
    means the live exercise it touched repeated, the new head pushed, the
@@ -416,7 +429,7 @@ the checks, the delta read — before the retest.
 | Gate | Condition to pass | On failure |
 |------|-------------------|------------|
 | **Design** | One read-only Codex run has grounded and attacked the design before any new code — for adopted work after its code, recorded as `ran: adopted-existing-work` — and the person has answered what was theirs to decide | **stop & ask**, then revise the design |
-| **Code Review** | Codex's read, by every review engine, and the session's read have each covered the whole change, every later delta has had a reader, the last round's checks are green, no confirmed in-scope finding is open, within the rounds allowed | **stop & ask** |
+| **Code Review** | Codex's read, by every review engine with a `DONE` receipt, and the session's read have each covered the whole change, every later delta has had its readers, the last round's checks are green, no confirmed in-scope finding is open, within the rounds allowed | **stop & ask** |
 | **Live Test** | `not-applicable:` with its reason when no runtime surface is touched; otherwise the smoke or full exercise chosen returns a decisive `pass` under a clean state | **stop & ask**, then fix through a round and retest |
 | **Final Review** | `review-agent`'s pass returned `REVIEW COMPLETE` on the head it read, on the session's model with every review engine's leg complete; every later delta has had a round's read, and no confirmed finding is open | fix through a round; on `REVIEW INCOMPLETE` **stop & ask** |
 | **Readiness floor** | The profile's floor on the final pushed head | fix through a round while one is left, then run it again; else **stop & ask** |
@@ -433,9 +446,9 @@ Stop and ask the person when:
   from what they asked for
 - the task turns out larger than one PR, or reaches a conditional gate of the
   profile
-- neither the invocation nor the profile names the counterpart's engine,
-  model or effort and they have not answered, or Codex stays unreachable
-  after a re-probe
+- neither the invocation nor the profile names the engine, model or effort
+  of the counterpart or of a review engine and they have not answered, or
+  Codex or a named review engine stays unreachable after a re-probe
 - the Design, Code Review or Live Test gate fails, the final review returns
   `REVIEW INCOMPLETE`, or a check the project requires cannot run
 - the rounds are spent with work still needed

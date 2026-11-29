@@ -45,14 +45,15 @@ to PROJECT_ROOT; a link in this package is relative to the linking file.
 
 The **calling agent** does exactly one thing: spawn a single
 **`review-orchestrator`** subagent with the change scope and whatever the
-invocation named of the review engines, each with its model and effort, then
+invocation named of the cross-provider leg's engine, model and effort (from
+Claude Code, of each review engine), then
 relay the orchestrator's report. Both runtimes install the def from this package
 (`agents/claude/review-orchestrator.md` and
 `agents/codex/review-orchestrator.toml`). The def is deliberately thin: it Reads
 this file and executes the orchestrator role below. Keep the user's session
 clean — no lens work in the caller.
 
-The orchestrator applies every selected lens itself, in one pass while the
+The orchestrator applies every selected lens itself, in one pass while each
 cross-provider leg runs, and spawns no lens or verifier children.
 
 Wait for it synchronously where the runtime lets the caller wait on a child
@@ -148,8 +149,8 @@ The **orchestrator** owns the whole run:
    collecting finished results — not writing status notes. Once your own pass
    is finished you will have no other pending action; **that is the cue to emit
    the wait call, not to write a status note.**
-   - **Own-engine leg**: your own pass, made after launching the cross-provider
-     leg in the background and before waiting on it. Read the family's common
+   - **Own-engine leg**: your own pass, made after launching every
+     cross-provider leg in the background and before waiting on them. Read the family's common
      doc first
      ([review-common](references/review-common.md) for `review/*` lenses,
      [linter-common](references/linter-common.md) for `linter/*`), then each
@@ -237,11 +238,21 @@ engine: with none of these the leg is blocked on that question like a
 missing model. The legs run in parallel, each on its own helper, `--out` and
 receipt; coverage and the verdict are stated per leg, and `REVIEW COMPLETE`
 needs every named leg complete, otherwise `REVIEW INCOMPLETE` naming the
-leg. Two read-only legs may share one checkout. For `codex` read and use
+leg. The legs may share one checkout that holds still: this skill's
+temporary worktree, or a detached worktree of the reviewed ref, is the safe
+place for parallel legs. An `antigravity` read-only leg can still write
+through a shell command and is only caught afterwards: when its receipt is
+`FAILED` with `tree_check: changed`, the sibling legs that read the same
+checkout during that run are not coverage either and are repeated on a clean
+snapshot. Probe, re-probe and retry each leg through its own engine's helper
+and watcher. A counterpart and review engines may be disjoint: the expected
+legs are your own pass plus each named review engine, nothing added. For
+`codex` read and use
 `$SKILLS_ROOT/codex/SKILL.md` and
 `$SKILLS_ROOT/codex/scripts/codex-ephemeral.sh`, for `antigravity`
 `$SKILLS_ROOT/antigravity/SKILL.md` and
-`$SKILLS_ROOT/antigravity/scripts/antigravity-ephemeral.sh`, the same flags.
+`$SKILLS_ROOT/antigravity/scripts/antigravity-ephemeral.sh`, which has no
+`--review` and no `--network`.
 Do not look for those files in
 the target repository. Use `--cd` naming a checkout whose working tree is the
 reviewed snapshot, because the leg opens the files it reads there:
@@ -249,7 +260,8 @@ reviewed snapshot, because the leg opens the files it reads there:
 scope's head — a worktree the caller handed in that holds it and that no
 session works in, or a temporary
 `git worktree add --detach <dir> <head>` in a private temporary directory,
-removed after the leg (observed: the three passes of one run each moved the
+removed after its last reader has exited, a job still running at the
+deadline included (observed: the three passes of one run each moved the
 leg to a lane's clean worktree on their own, because the root they were given
 was a driver's worktree on another branch; later a lane still at work switched
 one to another branch before the launch). A plain copy of the snapshot's
@@ -305,7 +317,7 @@ coverage.
 Track start/timeout/completion using the provider's runner/watch contract.
 Successful process exit alone is not a completed review: require a valid final
 answer for the assigned scope. If the provider cannot start, authenticate, or
-finish within its budget, collect the other leg and report INCOMPLETE with the
+finish within its budget, collect the other legs and report INCOMPLETE with the
 specific failure and available coverage. Preserve enough local evidence to
 resume; do not disclose credentials, prompts containing secrets, or raw private
 transcripts in external reports.
@@ -375,7 +387,7 @@ defects (suspend its first-order deference), and engage the linter lenses:
 [`linter/speculative-complexity-cleanup.md`](references/linter/speculative-complexity-cleanup.md)
 when new abstractions, fallbacks, or indirection appear.
 When the caller names ranges no first-order pass read (fixes made after a
-lane's last review), both legs own local single-path logic defects within
+lane's last review), every leg owns local single-path logic defects within
 those ranges, without the linter lenses.
 
 ## Runtime notes
@@ -392,8 +404,11 @@ those ranges, without the linter lenses.
 A missing CLI, a failed login, or a timeout on any leg never silently
 degrades the run. Finish the other legs, but head the report and the summary
 with `REVIEW INCOMPLETE — <leg>: <reason>`, and the caller must surface that
-to the user. A single-engine result is not a clean review pass — it stays
-INCOMPLETE until the run is repeated with every named leg; a user may accept
+to the user, naming the legs that completed and the one missing. Partial
+coverage is not a clean review pass — it stays INCOMPLETE until the missing
+leg has a result: on an unchanged snapshot retry only that leg and keep the
+completed ones. A leg narrowed by a capacity retry is reported with its
+narrower coverage, never as the whole scope. A user may accept
 proceeding on that partial coverage, and the report records that acceptance
 separately without upgrading the status.
 
