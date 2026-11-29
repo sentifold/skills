@@ -42,6 +42,7 @@ effort, plus an optional CLI selection when the default executable is wrong:
 ```markdown
 ## Provider policy
 
+- Counterpart for a Claude Code driver: `<codex or antigravity>`.
 - Codex leg: model `<exact model id>`, effort `<effort>`.
 - Claude leg: model `<exact model id>`, effort `<effort>`.
 - Codex sandbox: danger-full-access (bubblewrap denied)   # optional, see below
@@ -52,7 +53,9 @@ A Claude Code driver's counterpart has no default. The policy line
 engine, through the skill of that name, with its model and effort on the
 `Codex leg:` line or an `Antigravity leg:` line of the same form. Without it,
 `orchestrate`, `delegate` and `cross-review` ask the person on every run that
-does not name the engine in its invocation.
+does not name the engine in its invocation, and `review-agent` from Claude
+Code, which does not ask on its own, reports its cross-provider leg blocked
+unless its caller names the engine.
 
 The skill reads this section, lets the user's explicit instruction for a run
 override it, and otherwise asks; without the section every chained gate stops

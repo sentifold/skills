@@ -55,7 +55,13 @@ unchanged, with this skill's script names.
 - **Each command runs in a process group of its own.** A signal to the CLI's
   group does not reach it: after a timeout a `sleep 300` stayed behind,
   reparented to pid 1. The helper lists the CLI's descendants before it
-  signals and stops their groups as well.
+  signals, and again right after TERM, and stops their groups as well; a
+  command started after that second listing can still escape.
+- **A read-only run must have the checkout to itself.** The tree check
+  cannot tell who wrote: an `xhigh` review (904 s, 416k tokens, 5.6M
+  cache-read tokens) ended `FAILED` with `tree_check: changed` only because
+  another session was editing the same checkout while it read. Review a ref
+  that holds still, or a detached worktree of it.
 - Adding `--mode accept-edits` makes the edit tools work too. Without the
   `toolPermission` setting, `--mode accept-edits --sandbox` edits files but
   denies commands.

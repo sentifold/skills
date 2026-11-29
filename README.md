@@ -24,9 +24,10 @@ Linear and Mermaid are outside this release; `pr-arch-review` is retired.
 
 Requirements: Python **3.11+**, Git, Bash and the CLI for each runtime you use.
 Provider helpers support macOS/Linux/WSL through POSIX process groups and
-native Windows (Git Bash) through Job Objects.
-POSIX hosts need `ps -axo pid=,pgid=,stat=`, `ps -axo pid=,ppid=,pgid=` and
-`ps -o stat= -p <pid>` support.
+native Windows (Git Bash) through Job Objects; the `antigravity` helper
+supports macOS, Linux and WSL only and refuses to run on native Windows.
+POSIX hosts need `ps -axo pid=,pgid=,stat=`,
+`ps -axo pid=,ppid=,pgid=,stat=,lstart=` and `ps -o stat= -p <pid>` support.
 On Windows, `python3` must resolve to a real interpreter, not the Microsoft
 Store alias. Authentication and model availability remain personal runtime settings.
 
@@ -142,6 +143,8 @@ binary or another model bypasses a user's wrapper. Logs contain version/run IDs,
 not credentials. `doctor` checks installation and CLI versions; it does not prove
 a model can run or that a user's inherited configuration isolates network/auth.
 For Codex it reads `config.toml` and warns when `multi_agent` is not enabled.
+With the `antigravity` package installed it also probes `agy` (`ANTIGRAVITY_BIN`
+or PATH) and warns when it is missing.
 
 ## Update, rollback and uninstall
 
@@ -150,9 +153,12 @@ roots. Owned links and rendered agents switch together. To roll back, run the
 previous checkout's `install.py apply` with those same arguments. Keep both
 checkouts until the new release has passed the project's smoke task. Projects
 do not pin a revision: the team moves to a release together. A package a
-release drops or renames leaves no link behind: `codex-review` became
-`cross-review`, and `plan` shows the old link as `remove owned entry` next to
-the new one.
+release drops or renames leaves no link of the installer's behind:
+`codex-review` became `cross-review`, and `plan` shows the old link as
+`remove owned entry` next to the new one. A link taken over with
+`--adopt codex-review` is given back instead (`restore adopted link`, its
+original target), so both names can stay discoverable: remove that restored
+link yourself if its target is an old copy of the skill.
 
 `python3 install.py uninstall` removes only unchanged owned objects and restores
 adopted symlinks. Modified files block the transaction. No automatic updates run

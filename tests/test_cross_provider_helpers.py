@@ -109,10 +109,30 @@ if agy:
               'usage': {'input_tokens': 10, 'output_tokens': 20, 'thinking_tokens': 5}}
     if mode == 'agy-touch':
         pathlib.Path('touched.txt').write_text('written by a sandboxed command')
+    if mode == 'agy-untracked-dir':
+        pathlib.Path('scratch/second.txt').write_text('a new file beside an untracked one')
+    if mode == 'agy-stage':
+        subprocess.run(['git', 'update-index', '--add', '--cacheinfo', '100644',
+                        subprocess.run(['git', 'hash-object', '-w', '--stdin'], input=b'staged by the run\n',
+                                       capture_output=True, check=True).stdout.decode().strip(), 'tracked.txt'],
+                       check=True)
+    if mode == 'agy-break-index':
+        pathlib.Path('.git/index').write_bytes(b'not an index')
     if mode == 'agy-denied':
         result.update(response='', denied_actions=[{'action': 'command', 'display_name': 'Bash'}])
+    if mode == 'agy-no-result':
+        print('error: quota exhausted for this account', file=sys.stderr)
+        sys.exit(1)
     if mode in ('agy-error', 'agy-invalid-model'):
         result.update(status='ERROR', response='', error='invalid model selection\nAvailable models:\n  Other')
+    if mode == 'agy-second-attempt':
+        print(json.dumps({'event': 'init', 'conversation_id': 'conversation-0', 'init': {'model': 'first'}}))
+        print(json.dumps({'event': 'result', 'result': dict(result, conversation_id='conversation-0')}))
+        result = None
+    if mode == 'agy-other-conversation':
+        result['conversation_id'] = 'conversation-2'
+    if mode == 'agy-deep':
+        print('[' * 200000)
     if mode != 'agy-invalid-model':
         print(json.dumps({'event': 'init', 'conversation_id': 'conversation-1',
                           'init': {'model': args[args.index('--model') + 1], 'cwd': os.getcwd(), 'tools': []}}))
@@ -120,7 +140,8 @@ if agy:
     if mode == 'agy-init-hang':
         sys.stdout.flush()
         time.sleep(60)
-    print(json.dumps({'event': 'result', 'result': result}))
+    if result:
+        print(json.dumps({'event': 'result', 'result': result}))
     sys.exit(mode == 'agy-invalid-model')
 if '-p' in args:
     envelope = {'subtype': 'success', 'result': json.dumps(payload),
@@ -478,15 +499,93 @@ class CrossProviderHelpersTests(unittest.TestCase):
                 self.assert_stopped(pid)
 
     @unittest.skipUnless(os.name == 'posix', 'requires POSIX signals, ps or pty')
-    def test_descendant_groups_exclude_groups_whose_leader_is_not_a_descendant(self):
+    def test_descendants_exclude_groups_whose_leader_is_not_a_descendant(self):
         run = self.lifecycle_fixture()
-        rows = '10 1 10\n11 10 10\n12 11 12\n13 12 12\n14 13 14\n15 10 99\n99 1 99\n20 1 20\n21 20 21\n'
-        with mock.patch.object(RUNTIME.subprocess, 'run', return_value=mock.Mock(stdout=rows)):
-            self.assertEqual(run.ownership.descendant_groups(10), [12, 14])
-        with mock.patch.object(RUNTIME.subprocess, 'run', side_effect=OSError):
-            with self.assertRaises(RUNTIME.RunError) as caught:
-                run.ownership.descendant_groups(10)
+        table = {pid: (parent, group, 'S', f'start {pid}') for pid, parent, group in (
+            (10, 1, 10), (11, 10, 10), (12, 11, 12), (13, 12, 12), (14, 13, 14), (15, 10, 99), (99, 1, 99),
+            (20, 1, 20), (21, 20, 21))}
+        owned = {}
+        with mock.patch.object(run.ownership, 'process_table', return_value=table):
+            run.ownership.descendants(10, owned)
+        self.assertEqual(owned, {12: (12, 'start 12'), 13: (12, 'start 13'), 14: (14, 'start 14')})
+
+    def sleeper(self):
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        return child
+
+    @unittest.skipUnless(os.name == 'posix', 'requires POSIX signals, ps or pty')
+    def test_descendant_group_is_signalled_only_while_a_listed_member_proves_it(self):
+        run = self.lifecycle_fixture()
+        child = self.sleeper()
+        start = run.ownership.process_table()[child.pid][3]
+        self.assertTrue(start)
+        listing = mock.Mock(stdout=f'garbage\n7 x 7 S today\n  {child.pid} 1 {child.pid} S+ {start}\n')
+        with mock.patch.object(RUNTIME.subprocess, 'run', return_value=listing):
+            self.assertEqual(run.ownership.process_table(), {child.pid: (1, child.pid, 'S+', start)})
+        with self.assertRaises(RUNTIME.RunError) as caught:
+            run.ownership.stop_descendant_groups({child.pid: (child.pid, 'another start time')})
         self.assertEqual(caught.exception.status, 'CLEANUP_FAILED')
+        self.assertIn(f'group {child.pid} is no longer provably owned and was not signalled', str(caught.exception))
+        self.assertEqual(run.data['cleanup_unverified_groups'], [child.pid])
+        self.assertIsNone(child.poll())
+        run.ownership.stop_descendant_groups({child.pid: (child.pid, start)})
+        self.assertEqual(child.wait(timeout=3), -signal.SIGTERM)
+
+    @unittest.skipUnless(os.name == 'posix', 'requires POSIX signals, ps or pty')
+    def test_one_descendant_group_failure_does_not_spare_the_others(self):
+        run = self.lifecycle_fixture()
+        stuck, stoppable = self.sleeper(), self.sleeper()
+        table = run.ownership.process_table()
+        owned = {child.pid: (child.pid, table[child.pid][3]) for child in (stuck, stoppable)}
+        signal_group = run.ownership.signal_group
+        def refuse(group, signum):
+            if group == stuck.pid:
+                raise RUNTIME.RunError(f'Cannot signal owned group {group}', 125, 'CLEANUP_FAILED')
+            return signal_group(group, signum)
+        with mock.patch.object(run.ownership, 'signal_group', side_effect=refuse):
+            with self.assertRaises(RUNTIME.RunError) as caught:
+                run.ownership.stop_descendant_groups(owned)
+        self.assertIn(f'Cannot signal owned group {stuck.pid}', str(caught.exception))
+        self.assertEqual(caught.exception.status, 'CLEANUP_FAILED')
+        self.assertEqual(stoppable.wait(timeout=3), -signal.SIGTERM)
+        self.assertIsNone(stuck.poll())
+
+    @unittest.skipUnless(os.name == 'posix', 'requires POSIX signals, ps or pty')
+    def test_failed_discovery_still_stops_the_leader_and_is_not_retried(self):
+        for broken in ('leader_state', 'process_table'):
+            with self.subTest(broken=broken):
+                run = self.lifecycle_fixture()
+                run.child = child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
+                                                     start_new_session=True)
+                failure = RUNTIME.RunError('Cannot verify owned child: probe failed', 125, 'CLEANUP_FAILED')
+                real_state, calls = RUNTIME.leader_state, []
+                def first_probe_fails(pid):
+                    calls.append(pid)
+                    if len(calls) == 1:
+                        raise failure
+                    return real_state(pid)
+                try:
+                    if broken == 'leader_state':
+                        # The ps fallback of macOS interpreters before 3.13.
+                        patches = (mock.patch.object(RUNTIME, 'LEADER_WAITID', None),
+                                   mock.patch.object(RUNTIME, 'leader_state', side_effect=first_probe_fails))
+                    else:
+                        patches = (mock.patch.object(run.ownership, 'process_table', side_effect=failure),)
+                    with contextlib.ExitStack() as stack:
+                        for patch in patches:
+                            stack.enter_context(patch)
+                        with self.assertRaises(RUNTIME.RunError) as caught:
+                            run.cleanup()
+                    self.assertIs(caught.exception, failure)
+                    self.assertEqual(child.returncode, -signal.SIGTERM)
+                    self.assertIsNone(run.child)
+                    with mock.patch.object(RUNTIME.os, 'killpg', side_effect=AssertionError('released pid signalled')):
+                        run.cleanup()
+                finally:
+                    child.kill()
+                    child.wait(timeout=3)
 
     def test_open_stdin_is_bounded_by_overall_deadline(self):
         for provider in ('codex', 'claude'):
@@ -925,8 +1024,69 @@ class AntigravityHelperTests(unittest.TestCase):
         getattr(CrossProviderHelpersTests, name) for name in (
             'setUp', 'command', 'run_helper', 'receipt', 'payload', 'watch', 'assert_stopped'))
 
+    def git(self, *arguments):
+        subprocess.run(['git', '-C', str(self.target), '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                        *arguments], check=True, capture_output=True)
+
     def git_target(self):
         subprocess.run(['git', 'init', '-q', str(self.target)], check=True)
+
+    def fixture(self, *options):
+        args = RUNTIME.parser('antigravity').parse_args(['--model', 'fixture-model', *options])
+        run = RUNTIME.Run('antigravity', args)
+        run.root = self.root / f'unit-{run.run_id}'
+        run.root.mkdir()
+        run.receipt = run.root / 'receipt.json'
+        return run
+
+    def test_native_windows_is_refused_before_anything_runs(self):
+        with mock.patch.object(RUNTIME.os, 'name', 'nt'), \
+             mock.patch.object(sys, 'argv', ['runtime', 'antigravity', 'run', '--model', 'm', '--', 'prompt']), \
+             contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as caught:
+            RUNTIME.main()
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn('antigravity runs on macOS, Linux and WSL only', stderr.getvalue())
+        self.assertFalse(self.record.exists())
+
+    def test_failed_stdin_copy_runs_nothing_and_keeps_no_prompt(self):
+        run = self.fixture()
+        copied = run.root / 'prompt.stdout'
+        for code, text, message in ((1, 'a truncated prefix', 'Could not read the prompt from stdin (rc=1)'),
+                                    (0, 'x' * (RUNTIME.ARGUMENT_PROMPT_BYTES + 1), 'Prompt exceeds')):
+            copied.write_text(text)
+            with mock.patch.object(run, 'execute', return_value=(code, copied, None)):
+                with self.assertRaises(RUNTIME.RunError) as caught:
+                    run.antigravity_prompt()
+            self.assertIn(message, str(caught.exception))
+            self.assertEqual(copied.read_bytes(), b'')
+        kept = self.receipt(self.run_helper('antigravity', stdin='stdin prompt\n'))
+        self.assertEqual((Path(kept['receipt']).parent / 'prompt.stdout').read_bytes(), b'')
+
+    def test_result_belongs_to_the_last_init_and_its_conversation(self):
+        for mode, fragment in (('agy-second-attempt', 'no result event'),
+                               ('agy-other-conversation', 'names another conversation')):
+            with self.subTest(mode=mode):
+                result = self.run_helper('antigravity', mode=mode)
+                self.assertEqual(result.returncode, 4, result.stderr)
+                receipt = self.receipt(result)
+                self.assertEqual((receipt['status'], receipt['model']), ('MISSING', 'explicit-model'))
+                self.assertIn(fragment, receipt['diagnostic'])
+                self.assertNotIn('output', receipt)
+
+    def test_stream_that_cannot_be_parsed_never_costs_the_terminal_receipt(self):
+        self.assertEqual(self.receipt(self.run_helper('antigravity', mode='agy-deep'))['status'], 'DONE')
+        run = self.fixture('--', 'prompt')
+        def stopped():
+            run.save(phase='provider', stdout=str(run.root / 'provider.stdout'))
+            raise RUNTIME.RunError('provider exceeded its deadline', 124, 'TIMEOUT')
+        with mock.patch.object(run, 'prepare'), mock.patch.object(run, 'open_run_dir'), \
+             mock.patch.object(run, 'perform', side_effect=stopped), \
+             mock.patch.object(run, 'antigravity_envelope', side_effect=RecursionError) as recovery, \
+             contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(run.run(), 124)
+        recovery.assert_called_once()
+        self.assertTrue(stdout.getvalue().splitlines()[-1].startswith('ANTIGRAVITY_RUN_EXIT '))
+        self.assertEqual(json.loads(run.receipt.read_text())['status'], 'TIMEOUT')
 
     def test_command_per_sandbox_model_effort_and_key_environment(self):
         sandboxed = {'toolPermission': 'proceed-in-sandbox', 'enableTerminalSandbox': True}
@@ -962,6 +1122,7 @@ class AntigravityHelperTests(unittest.TestCase):
                     receipt = self.receipt(result)
                     self.assertEqual(receipt['model'], 'explicit-model')
                     self.assertEqual(receipt.get('reasoning_effort'), effort)
+                    self.assertEqual(receipt.get('reasoning_effort_source'), 'requested' if effort else None)
                     self.assertEqual(receipt['conversation_id'], 'conversation-1')
                     self.assertEqual(receipt['usage']['thinking_tokens'], 5)
                     self.assertNotIn('denied_actions', receipt)
@@ -1001,11 +1162,17 @@ class AntigravityHelperTests(unittest.TestCase):
         receipt = self.receipt(result)
         self.assertEqual([receipt[key] for key in ('status', 'model', 'reasoning_effort', 'conversation_id')],
                          ['TIMEOUT', 'explicit-model', 'high', 'conversation-1'])
+        self.git_target()
+        stopped = self.receipt(self.run_helper('antigravity', '--cd', str(self.target), '--timeout', '3',
+                                               mode='agy-init-hang'))
+        self.assertEqual(stopped['status'], 'TIMEOUT')
+        self.assertNotIn('tree_check', stopped)
 
     def test_error_status_soft_denial_and_missing_result_never_pass(self):
         for mode, code, status, fragment in (
-                ('agy-error', 1, 'FAILED', "status 'ERROR'"),
+                ('agy-error', 1, 'FAILED', "status 'ERROR': invalid model selection;"),
                 ('agy-invalid-model', 1, 'FAILED', '(rc=1): invalid model selection;'),
+                ('agy-no-result', 1, 'FAILED', '(rc=1): quota exhausted for this account;'),
                 ('agy-denied', 1, 'FAILED', 'denied a tool call and ended the turn: command (Bash)'),
                 ('missing', 4, 'MISSING', 'no result event')):
             with self.subTest(mode=mode):
@@ -1019,8 +1186,11 @@ class AntigravityHelperTests(unittest.TestCase):
                 self.assertEqual(self.watch('antigravity', receipt['receipt']).returncode, 1)
                 if mode == 'agy-denied':
                     self.assertEqual(receipt['denied_actions'], [{'action': 'command', 'display_name': 'Bash'}])
-                if mode == 'agy-invalid-model':
+                if mode in ('agy-error', 'agy-invalid-model'):
                     self.assertEqual(receipt['provider_error'], 'invalid model selection')
+                if mode == 'agy-no-result':
+                    self.assertEqual(receipt['provider_error'], 'quota exhausted for this account')
+                if mode == 'agy-invalid-model':
                     self.assertNotIn('model', receipt)
 
     def test_read_only_run_that_changes_the_git_tree_fails(self):
@@ -1043,6 +1213,54 @@ class AntigravityHelperTests(unittest.TestCase):
                                              '--sandbox', 'workspace-write', mode='agy-touch'))
         self.assertEqual(write['status'], 'DONE')
         self.assertNotIn('tree_check', write)
+
+    def test_tree_check_sees_the_index_and_each_untracked_path_and_runs_no_repository_helper(self):
+        self.git_target()
+        marker = self.root / 'helper ran'
+        helper = self.bin / 'repository-helper'
+        helper.write_text(f'#!/bin/sh\ntouch "{marker}"\ncat "$1" 2>/dev/null\n')
+        helper.chmod(0o755)
+        (self.target / 'tracked.txt').write_text('committed\n')
+        (self.target / '.gitattributes').write_text('*.txt diff=helper\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'base')
+        for key in ('diff.helper.textconv', 'diff.helper.command', 'core.fsmonitor'):
+            self.git('config', key, str(helper))
+        (self.target / 'tracked.txt').write_text('staged\n')
+        self.git('add', 'tracked.txt')
+        (self.target / 'tracked.txt').write_text('unstaged\n')
+        (self.target / 'scratch').mkdir()
+        (self.target / 'scratch/first.txt').write_text('untracked before the run')
+        clean = self.receipt(self.run_helper('antigravity', '--cd', str(self.target)))
+        self.assertEqual((clean['status'], clean['tree_check']), ('DONE', 'unchanged'))
+        for mode, listed in (('agy-stage', 'contents of files already changed'),
+                             ('agy-untracked-dir', '?? scratch/second.txt')):
+            with self.subTest(mode=mode):
+                receipt = self.receipt(self.run_helper('antigravity', '--cd', str(self.target), mode=mode))
+                self.assertEqual((receipt['status'], receipt['tree_check']), ('FAILED', 'changed'))
+                self.assertIn('read-only run modified the workspace: ' + listed, receipt['diagnostic'])
+        self.assertFalse(marker.exists())
+
+    def test_work_tree_that_cannot_be_rechecked_is_never_a_pass(self):
+        self.git_target()
+        (self.target / 'tracked.txt').write_text('committed\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'base')
+        result = self.run_helper('antigravity', '--cd', str(self.target), '--out', str(self.root / 'answer.md'),
+                                 mode='agy-break-index')
+        self.assertEqual(result.returncode, 1)
+        receipt = self.receipt(result)
+        self.assertEqual((receipt['status'], receipt['tree_check']), ('FAILED', 'unverified'))
+        self.assertIn('could not be verified; the complete answer is kept in ' + receipt['result'],
+                      receipt['diagnostic'])
+        self.assertFalse((self.root / 'answer.md').exists())
+        self.record.unlink()
+        before = self.run_helper('antigravity', '--cd', str(self.target))
+        self.assertEqual(before.returncode, 1)
+        self.assertEqual(self.receipt(before)['tree_check'], 'unverified')
+        self.assertIn('git diff failed', self.receipt(before)['diagnostic'])
+        calls = [json.loads(line)['argv'] for line in self.record.read_text().splitlines()]
+        self.assertFalse(any(arg.startswith('--print=') for args in calls for arg in args))
 
     def test_network_is_rejected_for_sandboxed_modes(self):
         for sandbox in ('read-only', 'workspace-write'):

@@ -59,6 +59,8 @@ Resolve exactly one scope in the target repository and name it in the prompt:
   `git diff origin/<base>...HEAD`.
 
 An empty scope is not reviewed: tell the user there is nothing to review.
+Review a ref that holds still, or a detached worktree of it: an Antigravity
+run fails its tree check when anything else writes in the checkout meanwhile.
 
 ## 2. Launch
 
@@ -74,6 +76,10 @@ bash "$SKILL_DIR/scripts/antigravity-ephemeral.sh" \
   --model <chosen-model> --effort <chosen-effort> --sandbox read-only \
   --timeout 3600 --cd /absolute/repository -- "<prompt>" > "$LOG" 2>&1
 ```
+
+When the profile's Provider policy names a CLI selection other than the
+default, add `--cli <that value>` to the command: the model check afterwards
+does not show which installation or account ran it.
 
 Run the one that applies as ONE `Bash` call with `run_in_background: true`,
 never with `&`; the harness notifies you when it exits. Tell the user it is
@@ -105,9 +111,12 @@ When the run exits, read the `CODEX_RUN_EXIT` or `ANTIGRAVITY_RUN_EXIT` line
 in the log, then its `receipt.json`:
 
 - `status` must be `DONE`, and the receipt's `model` and `reasoning_effort`
-  must equal the model and effort chosen (Antigravity's `model` comes from
-  the run's `init` event). If either differs, the review did not run at the
-  chosen settings: say so and do not present its findings as this review.
+  must equal the model and effort chosen. If either differs, the review did
+  not run at the chosen settings: say so and do not present its findings as
+  this review. For Antigravity the `model` is verified, from the run's `init`
+  event, and the effort is not: its receipt says
+  `reasoning_effort_source: requested`, so report the effort as requested and
+  unverified.
 - A Codex `provider_error` of `Selected model is at capacity` is transient:
   retry once at the same settings with the scope narrowed to the files that
   matter, then report the failure. An Antigravity receipt that failed on

@@ -298,7 +298,7 @@ output path.
 substitute one. Take it in the order above — the invocation, the profile's
 "Provider policy", else **ask** — and do not insert a hardcoded model,
 downgrade effort, or widen permissions to make a gate run. A
-cross-provider leg that ran on a cheaper tier than the profile names, or that
+cross-provider leg that ran on a cheaper tier than the one chosen, or that
 cannot report its effective model, is `degraded:`, not a pass.
 
 **An auth or proxy failure from a provider helper is not a permanent verdict.**
@@ -882,9 +882,9 @@ like a fix.
    expensive review pass.
 2. **Model/engine checkpoint.** Explicitly invoking `orchestrate` authorizes its
    named final `review-agent` pass; do not add a second consent prompt or an
-   external review wrapper. Run the current `review-agent` topology and
-   follow its model policy (the profile's "Provider policy", else the user's
-   choice). If either leg reports a cheap/fast tier or cannot report its
+   external review wrapper. Run the current `review-agent` topology with the
+   counterpart engine, model and effort already resolved at intake and
+   recorded in `project_facts`; do not resolve them again here. If either leg reports a cheap/fast tier or cannot report its
    effective model, treat the result as degraded rather than inventing a
    fast-mode checkpoint.
 3. **The `review-agent` pass** — the second-order layered, cross-validated
@@ -1265,7 +1265,7 @@ names live under `PROJECT_ROOT`.
 
 - PRs & chains: **`github-create-pr` skill**
 - cross-provider design validation / second review: the **counterpart skill**
-  (`codex` or `antigravity`, as the profile's Provider policy names)
+  (`codex` or `antigravity`, as resolved at intake)
 - implementation: the lane session, through a counterpart write
   handoff, in its own worktree
 - per-step native review / simplification: in the lane — three grouped

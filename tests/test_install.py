@@ -109,6 +109,37 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn(str(old), json.loads(self.locations.receipt.read_text())["entries"])
         self.assertEqual(self.plan().changes, [])
 
+    def test_adopted_link_of_a_renamed_package_is_restored_not_removed(self):
+        renamed = json.loads(json.dumps(self.catalog))
+        for package in renamed["packages"]:
+            if package["name"] == "cross-review":
+                package["name"] = "codex-review"
+        shutil.copytree(self.root / "skills/cross-review", self.root / "skills/codex-review")
+        (self.root / "catalog.json").write_text(json.dumps(renamed))
+        old = self.fixture_link(".claude/skills/codex-review", "dotfiles/codex-review")
+        self.perform(adopt={"codex-review"})
+        self.assertEqual(old.resolve(), self.root / "skills/codex-review")
+        (self.root / "catalog.json").write_text(json.dumps(self.catalog))
+        plan = self.plan()
+        self.assertEqual({change.path: change.label for change in plan.changes if change.path != self.locations.receipt},
+                         {old: "restore adopted link", self.home / ".claude/skills/cross-review": "install/update"})
+        install.apply(plan)
+        self.assertEqual(os.readlink(old), "dotfiles/codex-review")
+        self.assertTrue((self.home / ".claude/skills/cross-review").is_symlink())
+        self.assertEqual(self.plan().changes, [])
+
+    def test_doctor_probes_agy_only_where_the_antigravity_package_is_installed(self):
+        for packages, probed in ((["--package", "antigravity"], True), (["--package", "github-create-pr"], False)):
+            with self.subTest(packages=packages):
+                arguments = ["--home", str(self.home), "--runtime", "claude", *packages]
+                with patch.object(install, "ROOT", self.root), patch.dict(os.environ, {"ANTIGRAVITY_BIN": ""}), \
+                        patch.object(install.shutil, "which", return_value=None), \
+                        redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(install.main(["apply", *arguments]), 0)
+                    self.assertEqual(install.main(["doctor", *arguments]), 0)
+                self.assertEqual("WARNING: agy: CLI missing from PATH" in output.getvalue(), probed)
+                self.assertIn("WARNING: codex: CLI missing from PATH", output.getvalue())
+
     def test_runtime_filtering_and_later_expansion(self):
         self.perform(selected={"codex"})
         self.assertTrue((self.home / ".agents/skills/claude").is_symlink())

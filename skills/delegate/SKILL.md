@@ -100,7 +100,7 @@ consent boundary.
 | Where the design lands in the code, and what is wrong with it | Codex | one read-only run |
 | Implementation, fixes included | Codex | a write handoff from a spec the session writes; by hand only a trivial edit (a word, a caption, a conflict resolution, a one-line revert) or a few lines that change no behavior, ten at most, noted in the scope record |
 | The second read of the diff | Codex | a read-only run of its own, in a fresh context |
-| The final review of the whole change | a `review-orchestrator` subagent of the session | `review-agent`'s pass, with a Codex leg of its own |
+| The final review of the whole change | a `review-orchestrator` subagent of the session | `review-agent`'s pass, with a counterpart leg of its own |
 | A hands-on live run or probe | a subagent of the session | the executor the profile names for the surface |
 
 Read the counterpart skill's `SKILL.md` and runtime findings once, before the
@@ -373,11 +373,12 @@ the checks, the delta read — before the retest.
      the whole change (`<base-sha>...HEAD`), by one fresh `review-orchestrator`
      subagent that
      has seen neither the spec nor the rounds. It picks the lenses the
-     change calls for, inspects them itself and runs a Codex leg of its own
+     change calls for, inspects them itself and runs a counterpart leg of its own
      beside it. Invoking `delegate` is the person's word for this pass:
      spawn it with the Agent tool, never through the Skill tool, which
      refuses an explicit-only skill by design. Hand it the range, the profile,
-     the Codex model and effort this run resolved, what the two reads covered
+     the counterpart engine, model and effort this run resolved (the scope
+     record's `project_facts`), what the two reads covered
      with any range neither read, and the change's
      stated limitations. Its result is the whole
      report, opening with `REVIEW COMPLETE` or `REVIEW INCOMPLETE`, returned
@@ -408,7 +409,7 @@ the checks, the delta read — before the retest.
 | **Design** | One read-only Codex run has grounded and attacked the design before any new code — for adopted work after its code, recorded as `ran: adopted-existing-work` — and the person has answered what was theirs to decide | **stop & ask**, then revise the design |
 | **Code Review** | Codex's read and the session's read have both covered the whole change, every later delta has had a reader, the last round's checks are green, no confirmed in-scope finding is open, within the rounds allowed | **stop & ask** |
 | **Live Test** | `not-applicable:` with its reason when no runtime surface is touched; otherwise the smoke or full exercise chosen returns a decisive `pass` under a clean state | **stop & ask**, then fix through a round and retest |
-| **Final Review** | `review-agent`'s pass returned `REVIEW COMPLETE` on the head it read, on the session's model with its Codex leg; every later delta has had a round's read, and no confirmed finding is open | fix through a round; on `REVIEW INCOMPLETE` **stop & ask** |
+| **Final Review** | `review-agent`'s pass returned `REVIEW COMPLETE` on the head it read, on the session's model with its counterpart leg; every later delta has had a round's read, and no confirmed finding is open | fix through a round; on `REVIEW INCOMPLETE` **stop & ask** |
 | **Readiness floor** | The profile's floor on the final pushed head | fix through a round while one is left, then run it again; else **stop & ask** |
 
 Record every gate with a tagged status — `ran:`, `not-applicable:`,
@@ -453,7 +454,7 @@ Report the smallest honest summary:
 - each gate's tagged status: the Design run's verdict, the rounds used and
   what each read found, the Live Test tier with the state cleared for it, the
   final review's verdict with the model each leg ran on, the floor's head and
-  result, and the effective Codex model
+  result, and the counterpart engine with its effective model
 - what was not exercised, and any open decision or risk
 - elapsed wall clock, and the longest single wait with what it waited on
 

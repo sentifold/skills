@@ -123,12 +123,19 @@ is recorded as `cleanup_warning` and the child's exit code stands; `125` is
 reserved for timeout/cancel paths where live members remain. No detached
 watchdog is started; `--no-watchdog` is retained as a no-op. A descendant
 that moved into a process group of its own is stopped too, on a deadline or a
-signal: before the first signal the supervisor lists the leader's descendants
-once and then stops, the same way, each group whose own leader is among them.
-A descendant already orphaned at that moment (its parent gone, itself in
-another group) cannot be found, and neither can one left behind by a leader
-that exited on its own. SIGKILL of the POSIX supervisor
-cannot be cleaned by a signal handler. Inspect the receipt/processes before
+signal: the supervisor lists the leader's descendants, with their start
+times, before the first signal and once more right after TERM reaches the
+leader's group, and then stops, the same way, each group whose own leader is
+among them. Nothing reserves such a group's id, so before each signal the
+supervisor checks that a listed member, same pid and start time, is still in
+it; a group it can no longer prove is not signalled, is recorded in
+`cleanup_unverified_groups`, and is `CLEANUP_FAILED` while it has live
+members. Each group is handled on its own, and a failed listing never keeps
+the leader's group from being stopped. What stays out of reach: a descendant
+already orphaned at a listing (its parent gone, itself in another group), a
+command started after the last listing, one left behind by a leader that
+exited on its own, and the instant between the proof and the signal. SIGKILL
+of the POSIX supervisor cannot be cleaned by a signal handler. Inspect the receipt/processes before
 resuming an interrupted write run with a second run that continues the same
 working tree.
 

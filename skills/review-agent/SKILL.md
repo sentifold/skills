@@ -44,8 +44,9 @@ to PROJECT_ROOT; a link in this package is relative to the linking file.
 ## Topology
 
 The **calling agent** does exactly one thing: spawn a single
-**`review-orchestrator`** subagent with the change scope, then relay the
-orchestrator's report. Both runtimes install the def from this package
+**`review-orchestrator`** subagent with the change scope and whatever the
+invocation named of the cross-provider leg's engine, model and effort, then
+relay the orchestrator's report. Both runtimes install the def from this package
 (`agents/claude/review-orchestrator.md` and
 `agents/codex/review-orchestrator.toml`). The def is deliberately thin: it Reads
 this file and executes the orchestrator role below. Keep the user's session

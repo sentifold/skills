@@ -54,11 +54,15 @@ delegating real work.
   `write_file(*)` deny rule: shell commands run inside the terminal sandbox
   and the edit tools are refused. The sandbox still lets a command write
   inside the workspace and the temp directories, so when `--cd` is a git work
-  tree the helper compares `HEAD`, `git diff HEAD` and `git status
-  --porcelain` before and after: a changed tree is a `FAILED` receipt whose
-  `diagnostic` lists the new entries. `tree_check` records `unchanged`,
-  `changed` or `skipped: not a git work tree`; changes to ignored files and to
-  the contents of untracked files are not seen. A read-only run that builds
+  tree the helper compares `HEAD`, the staged diff, the unstaged diff and
+  `git status --porcelain --untracked-files=all` before and after: a changed
+  tree is a `FAILED` receipt whose `diagnostic` lists the new entries.
+  `tree_check` records `unchanged`, `changed`, `skipped: not a git work tree`
+  (decided at entry) or `unverified`: a work tree that cannot be read, before
+  or after the run, is `FAILED` too, never a pass. The check runs git with
+  external diff, text conversion and fsmonitor off, inside the run's
+  deadline (`TIMEOUT` when it runs out). Changes to ignored files and to the
+  contents of untracked files are not seen. A read-only run that builds
   or tests therefore needs its outputs gitignored (`target/`, a new lock
   file), or it fails this way; `--out` then stays unpublished and the
   `diagnostic` names the `result.txt` that keeps the complete answer.
@@ -76,7 +80,8 @@ delegating real work.
 - Pass the prompt after `--`, or pipe it on stdin. `agy` takes a prompt only
   as an argument, so the helper reads stdin itself, under the run deadline,
   and a prompt over 100,000 bytes is a usage failure (exit 2): put the
-  material in a file inside `--cd` and name it. The prompt is led by one line
+  material in a file inside `--cd` and name it. A stdin copy that fails runs
+  nothing, and the copy is not kept in the run directory. The prompt is led by one line
   asking for a full answer to another agent, and `--disable-slash-commands`
   keeps a leading `/` from being parsed as a command.
 
@@ -85,9 +90,12 @@ delegating real work.
 `result.txt` is the `response` of the final `result` event of
 `--output-format stream-json`; the events stay in `provider.stdout`. Beyond
 the codex fields the receipt records `model` (from the `init` event),
-`reasoning_effort` (the `--effort` passed, once the CLI accepted it: `agy`
-validates but does not echo it), `conversation_id`, `usage`, `tree_check` and
-`denied_actions`. A run stopped by its deadline or a signal still records
+`reasoning_effort` with `reasoning_effort_source: requested` (the `--effort`
+passed, once the CLI accepted it: `agy` validates but does not echo it, so
+the effective effort is unverified), `conversation_id`, `usage`,
+`tree_check`, `denied_actions` and, for a result whose `status` is not
+`SUCCESS`, its `error` as `provider_error`. A result counts only after the
+last `init` event, and one that names another conversation is `MISSING`. A run stopped by its deadline or a signal still records
 the first three when the `init` event had arrived, so its conversation can be
 found.
 
@@ -100,7 +108,7 @@ is `MISSING`.
 `agy` starts each shell command in a process group of its own. On a deadline
 or a signal the supervisor stops those groups along with the CLI's, within
 the limits the codex skill states: a command already orphaned when cleanup
-starts is not found.
+starts, or started after its last listing, is not found.
 
 ## Configuration and access
 
@@ -113,5 +121,6 @@ User settings (`~/.gemini/antigravity-cli/settings.json`), hooks
 them. `agy` has no ephemeral mode: every run saves a conversation, named by
 the receipt's `conversation_id` (`agy conversations list`, `clean`).
 
-Verified on macOS with `agy` 1.5.20. The terminal sandbox on Linux and the
-whole helper on native Windows are unverified.
+Supported on macOS, Linux and WSL; on native Windows the helper refuses to
+run, because `agy` takes the prompt only as an argument. Verified on macOS
+with `agy` 1.5.20; the terminal sandbox on Linux is unverified.
