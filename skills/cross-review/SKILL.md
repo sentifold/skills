@@ -1,36 +1,41 @@
 ---
 name: cross-review
 description: >-
-  Review a change with Codex from Claude Code at fixed settings: model
-  gpt-6.2-astra, reasoning effort xhigh, read-only sandbox. Use when the user
-  asks for a review by Codex ("codex review", "ревью кодексом",
-  "/cross-review"), optionally naming the scope: a branch, a PR, a commit or the
-  uncommitted changes. A generic review request without Codex goes to
-  /code-review instead.
+  Review a change with the other engine from Claude Code at fixed settings:
+  Codex (model gpt-6.2-astra, reasoning effort xhigh, read-only sandbox) or
+  Antigravity (model gemini-4-neon, effort xhigh, read-only sandbox). Use when
+  the user asks for a review by Codex or by Neon ("codex review", "ревью
+  кодексом", "neon review", "ревью неоном", "/cross-review"), optionally
+  naming the scope: a branch, a PR, a commit or the uncommitted changes. A
+  generic review request that names neither goes to /code-review instead.
 license: MIT
 metadata:
   author: Sentifold Inc
-  version: "1.0.0"
+  version: "2.0.0"
   repository: https://github.com/sentifold/skills
 ---
 
-# Codex review
+# Cross review
 
-One Codex review of one scope, launched from Claude Code through the sibling
-`codex` skill's helper, with settings that are fixed here and never changed by
-the caller:
+One review of one scope by one other engine, launched from Claude Code through
+the sibling `codex` or `antigravity` skill's helper. The engine is, in order:
+the one the invocation names (`codex`; `neon` or `antigravity`), else the
+counterpart the project profile's "Provider policy" names
+(`.agents/project-workflow.md`), else `codex`. Its settings are fixed here and
+never changed by the caller or taken from the profile:
 
-| setting | value |
-| --- | --- |
-| model | `gpt-6.2-astra` |
-| reasoning effort | `xhigh` |
-| sandbox | `read-only` |
-| mode | `--review` (`codex exec review`) |
-| deadline | `--timeout 3600` |
+| setting | `codex` | `antigravity` |
+| --- | --- | --- |
+| model | `gpt-6.2-astra` | `gemini-4-neon` |
+| reasoning effort | `xhigh` | `xhigh` |
+| sandbox | `read-only` | `read-only` |
+| mode | `--review` (`codex exec review`) | none: the prompt carries the review |
+| deadline | `--timeout 3600` | `--timeout 3600` |
 
-Do not substitute another model or effort, not even after a failure. Read the
-`codex` skill's `SKILL.md` and
-[runtime-findings](../codex/references/runtime-findings.md) once before the
+Do not substitute another model, effort or engine, not even after a failure.
+Read the chosen skill's `SKILL.md` and runtime findings
+([codex](../codex/references/runtime-findings.md),
+[antigravity](../antigravity/references/runtime-findings.md)) once before the
 first run; this skill adds only the fixed settings, the scope and the report.
 
 ## 1. Scope
@@ -53,19 +58,28 @@ An empty scope is not reviewed: tell the user there is nothing to review.
 ## 2. Launch
 
 ```bash
-CODEX_SKILL_DIR="/absolute/path/to/loaded/codex"   # sibling of this skill
+SKILL_DIR="/absolute/path/to/loaded/codex"   # or .../antigravity; sibling of this skill
 LOG="$TMPDIR/cross-review-$(date +%s).log"
-bash "$CODEX_SKILL_DIR/scripts/codex-ephemeral.sh" \
+# codex
+bash "$SKILL_DIR/scripts/codex-ephemeral.sh" \
   --model gpt-6.2-astra --effort xhigh --sandbox read-only --review \
+  --timeout 3600 --cd /absolute/repository -- "<prompt>" > "$LOG" 2>&1
+# antigravity
+bash "$SKILL_DIR/scripts/antigravity-ephemeral.sh" \
+  --model gemini-4-neon --effort xhigh --sandbox read-only \
   --timeout 3600 --cd /absolute/repository -- "<prompt>" > "$LOG" 2>&1
 ```
 
-Run it as ONE `Bash` call with `run_in_background: true`, never with `&`; the
-harness notifies you when it exits. Tell the user it is running, what scope it
-covers, and that an `xhigh` review usually takes several minutes and can take
-up to an hour.
+Run the one that applies as ONE `Bash` call with `run_in_background: true`,
+never with `&`; the harness notifies you when it exits. Tell the user it is
+running, on which engine, what scope it covers, and that an `xhigh` review
+usually takes several minutes and can take up to an hour.
 
-The prompt, in English, filled in for the resolved scope:
+The prompt, in English, filled in for the resolved scope. The Antigravity
+helper has no review mode, so its prompt must give every exact ref and diff
+command of the scope (for the default scope: the merge-base diff, `git status
+--short` and `git diff HEAD`), and it fetches nothing: its sandbox has no
+network, so fetch the refs first.
 
 ```text
 Review <scope in words>, which you can see with `<exact git command>`.
@@ -82,29 +96,32 @@ Do not modify any file.
 
 ## 3. Result
 
-When the run exits, read the `CODEX_RUN_EXIT` line in the log, then its
-`receipt.json`:
+When the run exits, read the `CODEX_RUN_EXIT` or `ANTIGRAVITY_RUN_EXIT` line
+in the log, then its `receipt.json`:
 
 - `status` must be `DONE`, and the receipt's `model` and `reasoning_effort`
-  must read `gpt-6.2-astra` and `xhigh`. If either differs, the review did not
-  run at the fixed settings: say so and do not present its findings as this
-  review.
-- A `provider_error` of `Selected model is at capacity` is transient: retry
-  once at the same settings with the scope narrowed to the files that matter,
-  then report the failure. Any other failure (authentication, model not
+  must read the engine's fixed pair: `gpt-6.2-astra` and `xhigh`, or
+  `gemini-4-neon` and `xhigh` (Antigravity's `model` comes from the run's
+  `init` event). If either differs, the review did not run at the fixed
+  settings: say so and do not present its findings as this review.
+- A Codex `provider_error` of `Selected model is at capacity` is transient:
+  retry once at the same settings with the scope narrowed to the files that
+  matter, then report the failure. An Antigravity receipt that failed on
+  `tree_check: changed` or on `denied_actions` is reported with what the run
+  changed or was denied. Any other failure (authentication, model not
   available to this account, timeout) is reported as it is, with the
   receipt's `diagnostic`.
 
 ## 4. Report
 
-Codex's findings are a second opinion, not verified facts. For each one, read
-the cited code and mark it **confirmed**, **not confirmed** (say why) or
+The engine's findings are a second opinion, not verified facts. For each one,
+read the cited code and mark it **confirmed**, **not confirmed** (say why) or
 **unclear**. Then give the user:
 
-- the scope reviewed and the commit it was reviewed at;
-- the findings, most severe first, each with file:line, Codex's claim and
-  your verdict;
-- the path of the full Codex answer (the receipt's `output`).
+- the engine, the scope reviewed and the commit it was reviewed at;
+- the findings, most severe first, each with file:line, the engine's claim
+  and your verdict;
+- the path of the full answer (the receipt's `output`).
 
 Do not fix anything unless the user asks. A project's own rules (its
 `AGENTS.md`) still decide what a fix, a test or a PR comment needs.
