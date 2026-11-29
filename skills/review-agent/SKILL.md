@@ -224,10 +224,11 @@ report along with the leg or lenses that were lost.
 
 Read the sibling provider skill before invoking its helper. From Codex use
 `$SKILLS_ROOT/claude/SKILL.md` and
-`$SKILLS_ROOT/claude/scripts/claude-ephemeral.sh`; from Claude use, in
-order, the counterpart the person names in the invocation ("on neon", "через
-antigravity", "on codex") or the invoking workflow hands over, then the one
-the target profile's `## Provider policy` names, then `codex`. That is
+`$SKILLS_ROOT/claude/scripts/claude-ephemeral.sh`; from Claude use
+the counterpart the caller hands over — the person in the invocation ("on
+neon", "через antigravity", "on codex") or the invoking workflow — else the
+one the target profile's `## Provider policy` names; there is no default, and
+with neither the leg is blocked on that question like a missing model. That is
 `$SKILLS_ROOT/codex/SKILL.md` and
 `$SKILLS_ROOT/codex/scripts/codex-ephemeral.sh`, or for `antigravity`
 `$SKILLS_ROOT/antigravity/SKILL.md` and
@@ -313,15 +314,15 @@ interchangeable.
 Never hardcode a model in this skill or an agent def. Resolve the model and
 effort for each provider leg from, in order:
 
-1. The target profile's `## Provider policy` section (see
+1. What the caller hands over: the user's explicit instruction for this run,
+   or the engine, model and effort the invoking workflow resolved.
+2. The target profile's `## Provider policy` section (see
    [the project contract](references/project-contract.md)): per leg (`codex`
    or `antigravity`, `claude`), the exact model, the effort, and optionally the
    CLI selection the helper's `--cli` accepts. Pass those values verbatim as
    `--model` and `--effort`.
-2. The user's explicit instruction for this run, which overrides the profile.
 3. Otherwise ask; a missing policy is a blocking question, not a license to
-   guess or silently downgrade. A counterpart named in the invocation with no
-   model for it in either place is that question too.
+   guess or silently downgrade.
 
 Do not pass a cheaper model or lower effort to save tokens unless the user
 explicitly asks; if any leg ran on a fast/cheap tier, the report says so and the

@@ -312,6 +312,23 @@ class WorkflowPackageTests(unittest.TestCase):
                 if ui:
                     self.assertIn("allow_implicit_invocation: false", ui)
 
+    def test_counterpart_engine_model_and_effort_have_no_default(self):
+        for name in ("orchestrate", "delegate", "cross-review"):
+            text = " ".join((ROOT / "skills" / name / "SKILL.md").read_text().split())
+            with self.subTest(skill=name):
+                for rule in ("effort have no default.", "from the invocation, when the person names it there",
+                             "project profile's \"Provider policy\"", "question for everything missing",
+                             "templates/project-workflow.md", "so the next run does not ask"):
+                    self.assertIn(rule, text)
+                self.assertRegex(text, r"[Nn]ever falls? back to Codex and never inserts? a model")
+                self.assertNotRegex(text, r"(?i)codex[^.]{0,80}\b(by default|the default)\b")
+        review = (ROOT / "skills/cross-review/SKILL.md").read_text()
+        self.assertNotIn("--model gpt-", review)
+        self.assertNotIn("--model gemini-", review)
+        self.assertIn("must equal the model and effort chosen", review)
+        for text in (PROFILE_TEMPLATE.read_text(), (ROOT / "examples/project-workflow.md").read_text()):
+            self.assertIn("Counterpart for a Claude Code driver:", text)
+
     def test_github_create_pr_skill_is_portable_and_keeps_generic_rules(self):
         text = (ROOT / "skills/github-create-pr/SKILL.md").read_text()
         self.assertIsNone(OTHER_ORG_REPOSITORY.search(text))

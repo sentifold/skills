@@ -1,9 +1,9 @@
 ---
 name: cross-review
 description: >-
-  Review a change with the other engine from Claude Code at fixed settings:
-  Codex (model gpt-6.2-astra, reasoning effort xhigh, read-only sandbox) or
-  Antigravity (model gemini-4-neon, effort xhigh, read-only sandbox). Use when
+  Review a change with the other engine from Claude Code, read-only: Codex
+  or Antigravity, with the engine, model and effort named in the invocation
+  or in the project profile, else asked for; there is no default. Use when
   the user asks for a review by Codex or by Neon ("codex review", "ревью
   кодексом", "neon review", "ревью неоном", "/cross-review"), optionally
   naming the scope: a branch, a PR, a commit or the uncommitted changes. A
@@ -18,16 +18,21 @@ metadata:
 # Cross review
 
 One review of one scope by one other engine, launched from Claude Code through
-the sibling `codex` or `antigravity` skill's helper. The engine is, in order:
-the one the person names in the invocation (`codex`; `neon` or `antigravity`),
-then the counterpart the project profile's "Provider policy" names
-(`.agents/project-workflow.md`), then `codex`. Its settings are fixed here and
-never changed by the caller or taken from the profile:
+the sibling `codex` or `antigravity` skill's helper. **The engine, its model
+and its effort have no default.** Each is taken, in this order: from the
+invocation, when the person names it there (`codex`; `neon` or `antigravity`;
+a model id; an effort); else from the project profile's "Provider policy"
+(`.agents/project-workflow.md`); else **ask** the person — one batched
+question for everything missing — and offer to create the profile from the
+release's `templates/project-workflow.md` with the answer written into its
+Provider policy, so the next run does not ask. Never fall back to Codex and
+never insert a model. A profile may name, for example, `gpt-6.2-astra` at
+`xhigh` for Codex or `gemini-4-neon` at `xhigh` for Antigravity.
+
+What is fixed here, whatever was chosen:
 
 | setting | `codex` | `antigravity` |
 | --- | --- | --- |
-| model | `gpt-6.2-astra` | `gemini-4-neon` |
-| reasoning effort | `xhigh` | `xhigh` |
 | sandbox | `read-only` | `read-only` |
 | mode | `--review` (`codex exec review`) | none: the prompt carries the review |
 | deadline | `--timeout 3600` | `--timeout 3600` |
@@ -36,7 +41,7 @@ Do not substitute another model, effort or engine, not even after a failure.
 Read the chosen skill's `SKILL.md` and runtime findings
 ([codex](../codex/references/runtime-findings.md),
 [antigravity](../antigravity/references/runtime-findings.md)) once before the
-first run; this skill adds only the fixed settings, the scope and the report.
+first run; this skill adds only the choice above, the scope and the report.
 
 ## 1. Scope
 
@@ -62,18 +67,18 @@ SKILL_DIR="/absolute/path/to/loaded/codex"   # or .../antigravity; sibling of th
 LOG="$TMPDIR/cross-review-$(date +%s).log"
 # codex
 bash "$SKILL_DIR/scripts/codex-ephemeral.sh" \
-  --model gpt-6.2-astra --effort xhigh --sandbox read-only --review \
+  --model <chosen-model> --effort <chosen-effort> --sandbox read-only --review \
   --timeout 3600 --cd /absolute/repository -- "<prompt>" > "$LOG" 2>&1
 # antigravity
 bash "$SKILL_DIR/scripts/antigravity-ephemeral.sh" \
-  --model gemini-4-neon --effort xhigh --sandbox read-only \
+  --model <chosen-model> --effort <chosen-effort> --sandbox read-only \
   --timeout 3600 --cd /absolute/repository -- "<prompt>" > "$LOG" 2>&1
 ```
 
 Run the one that applies as ONE `Bash` call with `run_in_background: true`,
 never with `&`; the harness notifies you when it exits. Tell the user it is
-running, on which engine, what scope it covers, and that an `xhigh` review
-usually takes several minutes and can take up to an hour.
+running, on which engine, model and effort, what scope it covers, and that a
+high-effort review usually takes several minutes and can take up to an hour.
 
 The prompt, in English, filled in for the resolved scope. The Antigravity
 helper has no review mode, so its prompt must give every exact ref and diff
@@ -100,10 +105,9 @@ When the run exits, read the `CODEX_RUN_EXIT` or `ANTIGRAVITY_RUN_EXIT` line
 in the log, then its `receipt.json`:
 
 - `status` must be `DONE`, and the receipt's `model` and `reasoning_effort`
-  must read the engine's fixed pair: `gpt-6.2-astra` and `xhigh`, or
-  `gemini-4-neon` and `xhigh` (Antigravity's `model` comes from the run's
-  `init` event). If either differs, the review did not run at the fixed
-  settings: say so and do not present its findings as this review.
+  must equal the model and effort chosen (Antigravity's `model` comes from
+  the run's `init` event). If either differs, the review did not run at the
+  chosen settings: say so and do not present its findings as this review.
 - A Codex `provider_error` of `Selected model is at capacity` is transient:
   retry once at the same settings with the scope narrowed to the files that
   matter, then report the failure. An Antigravity receipt that failed on
@@ -118,7 +122,8 @@ The engine's findings are a second opinion, not verified facts. For each one,
 read the cited code and mark it **confirmed**, **not confirmed** (say why) or
 **unclear**. Then give the user:
 
-- the engine, the scope reviewed and the commit it was reviewed at;
+- the engine, model and effort, the scope reviewed and the commit it was
+  reviewed at;
 - the findings, most severe first, each with file:line, the engine's claim
   and your verdict;
 - the path of the full answer (the receipt's `output`).

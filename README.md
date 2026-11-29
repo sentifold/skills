@@ -8,12 +8,12 @@ and optional `.agents/project-workflow.md`.
 | Package | Runtime | Entry |
 | --- | --- | --- |
 | `orchestrate` | Claude Code (desktop app or HAPI) | Explicit workflow invocation; every lane is a linked session |
-| `delegate` | Claude Code | Explicit workflow invocation; one medium task as one PR, in two layers: the session specs and reviews, the counterpart engine (Codex by default) writes |
+| `delegate` | Claude Code | Explicit workflow invocation; one medium task as one PR, in two layers: the session specs and reviews, the counterpart engine (Codex or Antigravity) writes |
 | `review-agent` | Claude Code, Codex | Explicit layered review, or the named final gate of `orchestrate` or `delegate` |
 | `github-create-pr` | Claude Code, Codex | Create/update a PR when requested |
 | `codex` | Claude Code | Explicit second-provider task or authorized workflow leg |
 | `antigravity` | Claude Code | The same through Google's Antigravity CLI (`agy`), when asked for or when the project profile names it as the counterpart |
-| `cross-review` | Claude Code | One review by the other engine at fixed settings when asked for one: Codex (`gpt-6.2-astra`, `xhigh`, read-only) or Antigravity (`gemini-4-neon`, `xhigh`, read-only) |
+| `cross-review` | Claude Code | One read-only review by the other engine, Codex or Antigravity, when asked for one; engine, model and effort come from the invocation or the project profile, else it asks |
 | `claude` | Codex | Explicit second-provider task or authorized workflow leg |
 
 `catalog.json` is the installable set. `agents/` supplies the review orchestrator
@@ -112,9 +112,11 @@ and CI instructions first. Invoke `/orchestrate` in the Claude desktop app or a
 HAPI session with a concrete task: every lane runs as a linked session of its
 own (in HAPI, a peer session in a worktree of its own). For one medium
 task that is one PR, `/delegate <task>` in Claude Code runs a single lane in two
-layers: the session writes the spec and reviews, Codex writes the code. A
-profile whose Provider policy names `antigravity` as the counterpart puts
-Gemini, through the `agy` CLI, where these workflows use Codex. The
+layers: the session writes the spec and reviews, the counterpart engine
+writes the code. The counterpart — Codex, or Gemini through the `agy` CLI —
+and its model and effort have no default: they come from the invocation, else
+from the profile's Provider policy, else the workflow asks and offers to
+write the answer into the profile. The
 shared workflow discovers the project's base, checks and optional
 `.agents/project-workflow.md`; it never assumes `develop`, a native game
 runtime, or permission to merge/deploy.

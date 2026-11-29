@@ -2,7 +2,7 @@
 name: orchestrate
 disable-model-invocation: true
 argument-hint: "<task>"
-description: "Opt-in orchestration workflow for Claude Code in the Claude desktop app or a HAPI session that turns a scope into right-sized, cross-provider-validated, reviewed, clean-state-tested draft PRs landing directly on the target project's base branch, with every lane built by a linked session of its own. The invoking session drives the work, each lane session runs its gates and its reviewer subagents, and the other engine is the counterpart the project profile names, Codex through the installed codex skill by default or Antigravity through the antigravity skill. Use ONLY when the caller explicitly names `orchestrate` or invokes `/orchestrate`, or explicitly asks for this plan -> validate -> lanes as linked sessions -> review -> test workflow. It chains github-create-pr, the live-test executor the project profile names for the surface under change, the project's profiling route, review-agent, and the project's cross-platform tooling. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior; this is the heavyweight gated pipeline, opt-in only. Explicit invocation in any language counts (e.g. 'прогони задачу через orchestrate'); a generic 'implement this' does not. Elsewhere it stops and says it needs the desktop app or HAPI."
+description: "Opt-in orchestration workflow for Claude Code in the Claude desktop app or a HAPI session that turns a scope into right-sized, cross-provider-validated, reviewed, clean-state-tested draft PRs landing directly on the target project's base branch, with every lane built by a linked session of its own. The invoking session drives the work, each lane session runs its gates and its reviewer subagents, and the other engine is the counterpart named in the invocation or the project profile, Codex through the installed codex skill or Antigravity through the antigravity skill, with no default. Use ONLY when the caller explicitly names `orchestrate` or invokes `/orchestrate`, or explicitly asks for this plan -> validate -> lanes as linked sessions -> review -> test workflow. It chains github-create-pr, the live-test executor the project profile names for the surface under change, the project's profiling route, review-agent, and the project's cross-platform tooling. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior; this is the heavyweight gated pipeline, opt-in only. Explicit invocation in any language counts (e.g. 'прогони задачу через orchestrate'); a generic 'implement this' does not. Elsewhere it stops and says it needs the desktop app or HAPI."
 ---
 
 # Orchestrate
@@ -20,9 +20,9 @@ invoked it in is the **driver** — intake, the Design gate, the whole-scope
 gates and landing — and every lane is a **linked session** of its own, in its
 own worktree, that implements, reviews and tests its slice and reports back;
 its reviewers and executors are its subagents. The other engine, for
-independent validation and review, is the counterpart the project profile
-names: Codex through the installed `codex` skill by default, or Antigravity
-through the `antigravity` skill.
+independent validation and review, is the counterpart the invocation or the
+project profile names: Codex through the installed `codex` skill, or
+Antigravity through the `antigravity` skill.
 
 **What this file optimizes.** Time to a landed, verified PR at constant
 rigor, and the return on every token spent: a token goes where it buys
@@ -277,24 +277,27 @@ tasks follow the default "smallest direct change" behavior, not this ceremony.
 | Simplification | the lane | folded into the quality reviewer |
 | Final layered review | the driver | `review-orchestrator` subagent |
 
-The counterpart is, in order, the engine the person names in the invocation
-("on neon", "через antigravity", "on codex"), then the one the project
-profile's "Provider policy" names for a Claude Code driver, then `codex`: the
-`codex` skill, or the `antigravity` skill, which takes the same flags. The
-driver records it in the scope record's `project_facts` and carries it in
-every lane brief's `counterpart:` line. A run uses one counterpart
-throughout, and where this file says a Codex run it means a run of that
+The counterpart is the `codex` skill or the `antigravity` skill, which takes
+the same flags. **Its engine, model and effort have no default.** Each is
+taken, in this order: from the invocation, when the person names it there
+("on neon", "через antigravity", "on codex", a model id, an effort); else
+from the project profile's "Provider policy"; else the driver **asks** — in
+intake's single batched round, one question for everything missing — and
+offers to create the profile (`.agents/project-workflow.md`, from the
+release's `templates/project-workflow.md`) with the answer written into its
+Provider policy, so the next run does not ask. It never falls back to Codex
+and never inserts a model. The driver records the chosen engine, model and
+effort in the scope record's `project_facts` and carries them in every lane
+brief's `counterpart:` line. A run uses one counterpart throughout, and where this file says a Codex run it means a run of that
 counterpart; `claude` is Codex-only and never used here. Read its `SKILL.md` under `SKILLS_ROOT` before the first run — the
 driver before the Design gate, each lane before its first handoff; its helper
 requires `--cd` naming the checkout the run works in and an absolute, unused
 output path.
 
 **Model selection.** Both provider helpers require an explicit model and never
-substitute one. Take it, in order, from the project profile's "Provider policy"
-section, then from the user's instruction, else **ask** — do not insert a
-hardcoded model, downgrade effort, or widen permissions to make a gate run. An
-engine named in the invocation with no model for it in either place is that
-same question. A
+substitute one. Take it in the order above — the invocation, the profile's
+"Provider policy", else **ask** — and do not insert a hardcoded model,
+downgrade effort, or widen permissions to make a gate run. A
 cross-provider leg that ran on a cheaper tier than the profile names, or that
 cannot report its effective model, is `degraded:`, not a pass.
 
@@ -329,7 +332,8 @@ the map — fix it in the same change, never silently work around it. Ask the
 user clarifying questions *before committing to an approach*, **batched into
 one round** — front-load every decision you can foresee (scope cuts, risk
 tolerance, profiling consent when a performance-critical surface is plausibly in
-scope, model choice when the profile names none) so later phases do not stall
+scope, the counterpart's engine, model and effort where neither the
+invocation nor the profile names them) so later phases do not stall
 on a human round-trip.
 
 Write the scope down as a **scope record** before any Design validation
@@ -342,7 +346,7 @@ Scope record
 - outcome: <what exists when done>
 - excluded: <deliberately out of scope>
 - done_proof: <the checks that mean done>
-- project_facts: <profile read, or the derived base/checks/executors when there is none; the counterpart (`codex` or `antigravity`) and where it came from: the invocation, the profile, or the default>
+- project_facts: <profile read, or the derived base/checks/executors when there is none; the counterpart's engine (`codex` or `antigravity`), model and effort, and where each came from: the invocation, the profile, or the person's answer>
 - sub_tasks: <appended once decomposition settles>
 ```
 
@@ -1168,7 +1172,7 @@ Checkpoint and ask the user when:
 - the scope, owner, or "done" proof is ambiguous
 - a lane session cannot be started, ends a turn without its state line, stops
   answering messages, or its worktree or branch is gone
-- the project profile names no provider model and the user has not chosen one
+- neither the invocation nor the project profile names the counterpart's engine, model or effort, and the user has not answered
 - any gate fails or a review pass is `blocked`
 - a performance-critical surface was touched but a comparable before/after
   capture cannot be produced (no scenario reproduces the load) and the gap is
@@ -1296,7 +1300,7 @@ Lane brief
 - done proof: <the tests to run, the Live Test tier with its reason and executor, the readiness floor>
 - new tests: <each approved scenario by name, and their count>
 - standing rules: <the rules of the project's instructions and of the person's own, their words in this run included, that bear on this lane — e.g. which tests need whose approval and how to ask for it>
-- counterpart: <the scope record's counterpart skill (`codex` or `antigravity`); its model, effort and sandbox from the profile's Provider policy or the person's instruction; with `codex`, `--network` when the tests need it; with `antigravity`, what the lane fetches before a handoff>
+- counterpart: <the scope record's counterpart: skill (`codex` or `antigravity`), model and effort; the sandbox; with `codex`, `--network` when the tests need it; with `antigravity`, what the lane fetches before a handoff>
 - runtime: <desktop | HAPI>; in HAPI, branch: <the lane's whole branch name>, start ref: <the sha the branch starts at: the base, or the driver's commit of adopted work>
 - driver: <this session's id (`get_session` with `self`, or `$HAPI_SESSION_ID`), where every changed state line goes; its PROJECT_ROOT, for the run's evidence paths>
 - rules: read `<SKILL_DIR>/SKILL.md`, "Running a lane", before anything else; then the profile, AGENTS.md and the laws from your own worktree
