@@ -12,11 +12,12 @@ reviewed, tested draft PR** on the project's base branch, in two layers and no
 more. The session the person invoked it in is the first: it decides the
 design, writes the spec, judges the diff, talks to the person and lands.
 The counterpart engine is the second: it reads the code, writes it, fixes it
-and gives the diff its second read. It is the engine the project profile's
-"Provider policy" names for a Claude Code driver — Codex through the installed
-`codex` skill, also the default when the policy names none, or Antigravity
-through the `antigravity` skill — and one run uses one. This file calls it
-Codex throughout. It is `orchestrate`
+and gives the diff its second read. It is, in order, the engine the person
+names in the invocation ("on neon", "через antigravity", "on codex"), then
+the one the project profile's "Provider policy" names for a Claude Code
+driver, then Codex — Codex through the installed `codex` skill, Antigravity
+through the `antigravity` skill — and one run uses one, named in the scope
+record. This file calls it Codex throughout. It is `orchestrate`
 for a scope that is a single lane: the same gates in the same order, without
 lanes, linked sessions or a reviewer fan-out, because the session is its own
 first reader and one fresh pass reads the whole change.
@@ -103,7 +104,8 @@ first run — [`codex`](../codex/SKILL.md) and its
 the same flags: the helper requires an explicit `--model`, `--cd` naming
 `PROJECT_ROOT` and an absolute, unused `--out` path. The model and effort
 come from the person's instruction for this run, else the profile's "Provider
-policy", else **ask**; never a hardcoded model, a lower effort or a wider
+policy", else **ask**, also when the invocation names an engine nothing
+gives a model for; never a hardcoded model, a lower effort or a wider
 sandbox to make a run pass. A run that came out on a cheaper tier than the
 one chosen, or whose receipt cannot name its model, is `degraded:`, not a
 pass.

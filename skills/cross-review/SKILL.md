@@ -19,9 +19,9 @@ metadata:
 
 One review of one scope by one other engine, launched from Claude Code through
 the sibling `codex` or `antigravity` skill's helper. The engine is, in order:
-the one the invocation names (`codex`; `neon` or `antigravity`), else the
-counterpart the project profile's "Provider policy" names
-(`.agents/project-workflow.md`), else `codex`. Its settings are fixed here and
+the one the person names in the invocation (`codex`; `neon` or `antigravity`),
+then the counterpart the project profile's "Provider policy" names
+(`.agents/project-workflow.md`), then `codex`. Its settings are fixed here and
 never changed by the caller or taken from the profile:
 
 | setting | `codex` | `antigravity` |

@@ -224,12 +224,14 @@ report along with the leg or lenses that were lost.
 
 Read the sibling provider skill before invoking its helper. From Codex use
 `$SKILLS_ROOT/claude/SKILL.md` and
-`$SKILLS_ROOT/claude/scripts/claude-ephemeral.sh`; from Claude use the
-counterpart the target profile's `## Provider policy` names — `codex`, also
-the default when it names none (`$SKILLS_ROOT/codex/SKILL.md` and
-`$SKILLS_ROOT/codex/scripts/codex-ephemeral.sh`), or `antigravity`
-(`$SKILLS_ROOT/antigravity/SKILL.md` and
-`$SKILLS_ROOT/antigravity/scripts/antigravity-ephemeral.sh`, the same flags).
+`$SKILLS_ROOT/claude/scripts/claude-ephemeral.sh`; from Claude use, in
+order, the counterpart the person names in the invocation ("on neon", "через
+antigravity", "on codex") or the invoking workflow hands over, then the one
+the target profile's `## Provider policy` names, then `codex`. That is
+`$SKILLS_ROOT/codex/SKILL.md` and
+`$SKILLS_ROOT/codex/scripts/codex-ephemeral.sh`, or for `antigravity`
+`$SKILLS_ROOT/antigravity/SKILL.md` and
+`$SKILLS_ROOT/antigravity/scripts/antigravity-ephemeral.sh`, the same flags.
 Do not look for those files in
 the target repository. Use `--cd` naming a checkout whose working tree is the
 reviewed snapshot, because the leg opens the files it reads there:
@@ -318,7 +320,8 @@ effort for each provider leg from, in order:
    `--model` and `--effort`.
 2. The user's explicit instruction for this run, which overrides the profile.
 3. Otherwise ask; a missing policy is a blocking question, not a license to
-   guess or silently downgrade.
+   guess or silently downgrade. A counterpart named in the invocation with no
+   model for it in either place is that question too.
 
 Do not pass a cheaper model or lower effort to save tokens unless the user
 explicitly asks; if any leg ran on a fast/cheap tier, the report says so and the

@@ -277,12 +277,14 @@ tasks follow the default "smallest direct change" behavior, not this ceremony.
 | Simplification | the lane | folded into the quality reviewer |
 | Final layered review | the driver | `review-orchestrator` subagent |
 
-The counterpart is the engine the project profile's "Provider policy" names
-for a Claude Code driver: the `codex` skill, which is also the default when
-the policy names none, or the `antigravity` skill, which takes the same
-flags. A run uses one counterpart throughout, and where this file says a
-Codex run it means a run of that counterpart; `claude` is Codex-only and
-never used here. Read its `SKILL.md` under `SKILLS_ROOT` before the first run — the
+The counterpart is, in order, the engine the person names in the invocation
+("on neon", "через antigravity", "on codex"), then the one the project
+profile's "Provider policy" names for a Claude Code driver, then `codex`: the
+`codex` skill, or the `antigravity` skill, which takes the same flags. The
+driver records it in the scope record's `project_facts` and carries it in
+every lane brief's `counterpart:` line. A run uses one counterpart
+throughout, and where this file says a Codex run it means a run of that
+counterpart; `claude` is Codex-only and never used here. Read its `SKILL.md` under `SKILLS_ROOT` before the first run — the
 driver before the Design gate, each lane before its first handoff; its helper
 requires `--cd` naming the checkout the run works in and an absolute, unused
 output path.
@@ -290,7 +292,9 @@ output path.
 **Model selection.** Both provider helpers require an explicit model and never
 substitute one. Take it, in order, from the project profile's "Provider policy"
 section, then from the user's instruction, else **ask** — do not insert a
-hardcoded model, downgrade effort, or widen permissions to make a gate run. A
+hardcoded model, downgrade effort, or widen permissions to make a gate run. An
+engine named in the invocation with no model for it in either place is that
+same question. A
 cross-provider leg that ran on a cheaper tier than the profile names, or that
 cannot report its effective model, is `degraded:`, not a pass.
 
@@ -338,7 +342,7 @@ Scope record
 - outcome: <what exists when done>
 - excluded: <deliberately out of scope>
 - done_proof: <the checks that mean done>
-- project_facts: <profile read, or the derived base/checks/executors when there is none>
+- project_facts: <profile read, or the derived base/checks/executors when there is none; the counterpart (`codex` or `antigravity`) and where it came from: the invocation, the profile, or the default>
 - sub_tasks: <appended once decomposition settles>
 ```
 
@@ -1292,7 +1296,7 @@ Lane brief
 - done proof: <the tests to run, the Live Test tier with its reason and executor, the readiness floor>
 - new tests: <each approved scenario by name, and their count>
 - standing rules: <the rules of the project's instructions and of the person's own, their words in this run included, that bear on this lane — e.g. which tests need whose approval and how to ask for it>
-- counterpart: <skill (`codex` or `antigravity`), model, effort and sandbox from the profile's Provider policy; with `codex`, `--network` when the tests need it; with `antigravity`, what the lane fetches before a handoff>
+- counterpart: <the scope record's counterpart skill (`codex` or `antigravity`); its model, effort and sandbox from the profile's Provider policy or the person's instruction; with `codex`, `--network` when the tests need it; with `antigravity`, what the lane fetches before a handoff>
 - runtime: <desktop | HAPI>; in HAPI, branch: <the lane's whole branch name>, start ref: <the sha the branch starts at: the base, or the driver's commit of adopted work>
 - driver: <this session's id (`get_session` with `self`, or `$HAPI_SESSION_ID`), where every changed state line goes; its PROJECT_ROOT, for the run's evidence paths>
 - rules: read `<SKILL_DIR>/SKILL.md`, "Running a lane", before anything else; then the profile, AGENTS.md and the laws from your own worktree
