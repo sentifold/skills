@@ -13,7 +13,7 @@ and optional `.agents/project-workflow.md`.
 | `github-create-pr` | Claude Code, Codex | Create/update a PR when requested |
 | `codex` | Claude Code | Explicit second-provider task or authorized workflow leg |
 | `antigravity` | Claude Code | The same through Google's Antigravity CLI (`agy`), when asked for or when the project profile names it as the counterpart |
-| `codex-review` | Claude Code | A Codex review at fixed settings (`gpt-6.2-astra`, `xhigh`, read-only) when asked for one |
+| `cross-review` | Claude Code | A Codex review at fixed settings (`gpt-6.2-astra`, `xhigh`, read-only) when asked for one |
 | `claude` | Codex | Explicit second-provider task or authorized workflow leg |
 
 `catalog.json` is the installable set. `agents/` supplies the review orchestrator
@@ -146,7 +146,10 @@ Run tests in a new checkout, then run its installer with the same home/runtime
 roots. Owned links and rendered agents switch together. To roll back, run the
 previous checkout's `install.py apply` with those same arguments. Keep both
 checkouts until the new release has passed the project's smoke task. Projects
-do not pin a revision: the team moves to a release together.
+do not pin a revision: the team moves to a release together. A package a
+release drops or renames leaves no link behind: `codex-review` became
+`cross-review`, and `plan` shows the old link as `remove owned entry` next to
+the new one.
 
 `python3 install.py uninstall` removes only unchanged owned objects and restores
 adopted symlinks. Modified files block the transaction. No automatic updates run

@@ -1,10 +1,10 @@
 ---
-name: codex-review
+name: cross-review
 description: >-
   Review a change with Codex from Claude Code at fixed settings: model
   gpt-6.2-astra, reasoning effort xhigh, read-only sandbox. Use when the user
   asks for a review by Codex ("codex review", "ревью кодексом",
-  "/codex-review"), optionally naming the scope: a branch, a PR, a commit or the
+  "/cross-review"), optionally naming the scope: a branch, a PR, a commit or the
   uncommitted changes. A generic review request without Codex goes to
   /code-review instead.
 license: MIT
@@ -54,7 +54,7 @@ An empty scope is not reviewed: tell the user there is nothing to review.
 
 ```bash
 CODEX_SKILL_DIR="/absolute/path/to/loaded/codex"   # sibling of this skill
-LOG="$TMPDIR/codex-review-$(date +%s).log"
+LOG="$TMPDIR/cross-review-$(date +%s).log"
 bash "$CODEX_SKILL_DIR/scripts/codex-ephemeral.sh" \
   --model gpt-6.2-astra --effort xhigh --sandbox read-only --review \
   --timeout 3600 --cd /absolute/repository -- "<prompt>" > "$LOG" 2>&1

@@ -116,7 +116,7 @@
       ]
     },
     {
-      "name": "codex-review",
+      "name": "cross-review",
       "runtimes": [
         "claude"
       ],

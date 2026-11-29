@@ -87,6 +87,28 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.plan().changes, [])
         self.assertFalse((self.home / ".codex/skills").exists())
 
+    def test_package_renamed_by_a_release_leaves_no_link_behind(self):
+        renamed = json.loads(json.dumps(self.catalog))
+        for package in renamed["packages"]:
+            if package["name"] == "cross-review":
+                package["name"] = "codex-review"
+        shutil.copytree(self.root / "skills/cross-review", self.root / "skills/codex-review")
+        (self.root / "catalog.json").write_text(json.dumps(renamed))
+        self.perform()
+        old = self.home / ".claude/skills/codex-review"
+        self.assertTrue(old.is_symlink())
+        self.assertFalse((self.home / ".claude/skills/cross-review").exists())
+        (self.root / "catalog.json").write_text(json.dumps(self.catalog))
+        shutil.rmtree(self.root / "skills/codex-review")
+        plan = self.plan()
+        self.assertEqual({change.path: change.label for change in plan.changes if change.path != self.locations.receipt},
+                         {old: "remove owned entry", self.home / ".claude/skills/cross-review": "install/update"})
+        install.apply(plan)
+        self.assertFalse(old.is_symlink())
+        self.assertTrue((self.home / ".claude/skills/cross-review/SKILL.md").is_file())
+        self.assertNotIn(str(old), json.loads(self.locations.receipt.read_text())["entries"])
+        self.assertEqual(self.plan().changes, [])
+
     def test_runtime_filtering_and_later_expansion(self):
         self.perform(selected={"codex"})
         self.assertTrue((self.home / ".agents/skills/claude").is_symlink())
@@ -416,7 +438,7 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(install.main(["plan", "--home", str(self.home), "--adopt", "github-create-pr", "--adopt", "review-agent"]), 0)
         text = output.getvalue()
         self.assertIn(f"Source: {self.root} (Git {revision})", text)
-        self.assertIn("Packages: claude: antigravity, codex, codex-review, delegate, github-create-pr, orchestrate, "
+        self.assertIn("Packages: claude: antigravity, codex, cross-review, delegate, github-create-pr, orchestrate, "
                       "review-agent; codex: claude, github-create-pr, review-agent", text)
         self.assertIn(f"install/update: {self.home / '.claude/skills/orchestrate'} -> {self.root / 'skills/orchestrate'}\n", text)
         self.assertIn(f"adopt symlink: {self.home / '.agents/skills/github-create-pr'} -> {self.root / 'skills/github-create-pr'} (was -> old github-create-pr)\n", text)
