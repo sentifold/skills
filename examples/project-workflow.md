@@ -103,3 +103,16 @@ namespace away a shared authentication session.
 With `ask` on a leg, every chained gate stops at the model question. A
 maintainer who wants unattended orchestrate runs replaces `ask` with the exact
 model id and effort for that leg.
+
+A project that wants Gemini as the Claude Code driver's counterpart replaces
+the Codex line with these two, and the shared workflows then use the
+`antigravity` skill:
+
+- Counterpart for a Claude Code driver: antigravity.
+- Antigravity leg: model `gemini-4-neon`, effort `xhigh` for design validation
+  and review, `high` for implementation handoffs.
+
+That split follows public benchmarks of Gemini 4 Neon, where `xhigh` gained
+about a point over `high` (Intelligence Index 61 against 60, CursorBench
+65.4% against 63.7%) for about 40% more time per task. It is an example
+policy; the helper applies no default.

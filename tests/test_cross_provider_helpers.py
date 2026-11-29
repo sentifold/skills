@@ -37,6 +37,13 @@ if args == ['--version']:
         sys.exit(19)
     print('fixture-cli 1.0')
     sys.exit(0)
+agy = os.path.basename(sys.argv[0]).startswith('agy')
+if agy and args == ['--help']:
+    # The real agy prints its help on stderr.
+    print('--model' if mode == 'old-version' else
+          '--dangerously-skip-permissions --disable-slash-commands --effort --mode --model --output-format '
+          '--print --print-timeout --sandbox --settings', file=sys.stderr)
+    sys.exit(0)
 if args in (['--help'], ['exec', '--help']):
     if mode == 'old-version':
         print('--model')
@@ -90,8 +97,24 @@ if mode.startswith('leftover'):
 stdin = sys.stdin.read()
 payload = {'argv': args, 'cwd': os.getcwd(), 'stdin': stdin,
            'key_vars': {k: k in os.environ for k in ('OPENAI_API_KEY', 'CODEX_API_KEY',
-               'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL')},
+               'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+               'GEMINI_API_KEY', 'GOOGLE_API_KEY')},
            'codex_home': os.environ.get('CODEX_HOME')}
+if agy:
+    result = {'conversation_id': 'conversation-1', 'status': 'SUCCESS', 'response': json.dumps(payload),
+              'usage': {'input_tokens': 10, 'output_tokens': 20, 'thinking_tokens': 5}}
+    if mode == 'agy-touch':
+        pathlib.Path('touched.txt').write_text('written by a sandboxed command')
+    if mode == 'agy-denied':
+        result.update(response='', denied_actions=[{'action': 'command', 'display_name': 'Bash'}])
+    if mode in ('agy-error', 'agy-invalid-model'):
+        result.update(status='ERROR', response='', error='invalid model selection\nAvailable models:\n  Other')
+    if mode != 'agy-invalid-model':
+        print(json.dumps({'event': 'init', 'conversation_id': 'conversation-1',
+                          'init': {'model': args[args.index('--model') + 1], 'cwd': os.getcwd(), 'tools': []}}))
+        print(json.dumps({'event': 'step_update', 'step_update': {'text_delta': 'not the result'}}))
+    print(json.dumps({'event': 'result', 'result': result}))
+    sys.exit(mode == 'agy-invalid-model')
 if '-p' in args:
     envelope = {'subtype': 'success', 'result': json.dumps(payload),
                 'usage': {'input_tokens': 10, 'output_tokens': 20}}
@@ -119,16 +142,16 @@ class CrossProviderHelpersTests(unittest.TestCase):
             path.mkdir()
         self.links = self.root / 'global skills'
         self.links.mkdir()
-        for provider in ('codex', 'claude'):
+        for provider, cli in (('codex', 'codex'), ('claude', 'claude'), ('antigravity', 'agy')):
             if os.name == 'nt':
                 import _winapi
                 _winapi.CreateJunction(str(ROOT / 'skills' / provider), str(self.links / provider))
-                (self.bin / f'{provider}.py').write_text(FAKE)
-                (self.bin / f'{provider}.cmd').write_text(
-                    f'@"{sys.executable}" "%~dp0{provider}.py" %*\n')
+                (self.bin / f'{cli}.py').write_text(FAKE)
+                (self.bin / f'{cli}.cmd').write_text(
+                    f'@"{sys.executable}" "%~dp0{cli}.py" %*\n')
             else:
                 (self.links / provider).symlink_to(ROOT / 'skills' / provider, target_is_directory=True)
-                path = self.bin / provider
+                path = self.bin / cli
                 path.write_text(f'#!{sys.executable}\n' + FAKE)
                 path.chmod(0o755)
         if os.name == 'nt':
@@ -147,12 +170,14 @@ class CrossProviderHelpersTests(unittest.TestCase):
                     'FAKE_DESCENDANT': str(self.root / 'descendant'), 'CODEX_HOME': str(self.root),
                     'OPENAI_API_KEY': 'test-only', 'CODEX_API_KEY': 'test-only',
                     'ANTHROPIC_API_KEY': 'test-only', 'ANTHROPIC_AUTH_TOKEN': 'test-only',
-                    'ANTHROPIC_BASE_URL': 'test-only'}
+                    'ANTHROPIC_BASE_URL': 'test-only',
+                    'GEMINI_API_KEY': 'test-only', 'GOOGLE_API_KEY': 'test-only'}
         if os.name == 'nt':
             self.env['PATH'] += os.pathsep + str(Path(shutil.which('bash')).parent)
             self.env.update(TEMP=str(self.root), TMP=str(self.root))
         self.env.pop('CODEX_BIN', None)
         self.env.pop('CLAUDE_BIN', None)
+        self.env.pop('ANTIGRAVITY_BIN', None)
 
     def command(self, provider, *options, model='explicit-model', prompt=True):
         return [shutil.which('bash'), str(self.links / provider / 'scripts' / f'{provider}-ephemeral.sh'),
@@ -859,6 +884,155 @@ class CrossProviderHelpersTests(unittest.TestCase):
         self.assertEqual(receipt['status'], 'TIMEOUT')
         self.assertEqual(receipt['deferred_signals'], [int(signal.SIGTERM)])
         self.assertTrue(stdout.strip().startswith('CODEX_RUN_EXIT '), stdout)
+
+
+@unittest.skipUnless(os.name == 'posix', 'agy takes its prompt as an argument; unverified on Windows')
+class AntigravityHelperTests(unittest.TestCase):
+    setUp, command, run_helper, receipt, payload, watch, assert_stopped = (
+        getattr(CrossProviderHelpersTests, name) for name in (
+            'setUp', 'command', 'run_helper', 'receipt', 'payload', 'watch', 'assert_stopped'))
+
+    def git_target(self):
+        subprocess.run(['git', 'init', '-q', str(self.target)], check=True)
+
+    def test_command_per_sandbox_model_effort_and_key_environment(self):
+        sandboxed = {'toolPermission': 'proceed-in-sandbox', 'enableTerminalSandbox': True}
+        for sandbox in (None, 'read-only', 'workspace-write', 'danger-full-access'):
+            for effort in (None, 'xhigh'):
+                with self.subTest(sandbox=sandbox, effort=effort):
+                    flags = ['--cd', str(self.target), *(['--sandbox', sandbox] if sandbox else []),
+                             *(['--effort', effort] if effort else [])]
+                    result = self.run_helper('antigravity', *flags)
+                    payload = self.payload(result)
+                    args = payload['argv']
+                    self.assertEqual(args[args.index('--model') + 1], 'explicit-model')
+                    self.assertEqual(args[args.index('--output-format') + 1], 'stream-json')
+                    self.assertIn('--disable-slash-commands', args)
+                    self.assertEqual(args[-1], f'--print={RUNTIME.AGENT_REQUEST}\n\ntask with spaces and $literal')
+                    self.assertEqual(payload['stdin'], '')
+                    self.assertEqual(payload['cwd'], str(self.target))
+                    self.assertEqual('--effort' in args and args[args.index('--effort') + 1], effort or False)
+                    self.assertEqual('--dangerously-skip-permissions' in args, sandbox == 'danger-full-access')
+                    self.assertEqual('--sandbox' in args, sandbox != 'danger-full-access')
+                    self.assertEqual('--mode' in args and args[args.index('--mode') + 1],
+                                     'accept-edits' if sandbox == 'workspace-write' else False)
+                    if sandbox == 'danger-full-access':
+                        self.assertNotIn('--settings', args)
+                    else:
+                        settings = json.loads(Path(args[args.index('--settings') + 1]).read_text())
+                        expected = dict(sandboxed)
+                        if sandbox != 'workspace-write':
+                            expected['permissions'] = {'deny': ['write_file(*)']}
+                        self.assertEqual(settings, expected)
+                    for key in ('GEMINI_API_KEY', 'GOOGLE_API_KEY'):
+                        self.assertFalse(payload['key_vars'][key])
+                    receipt = self.receipt(result)
+                    self.assertEqual(receipt['model'], 'explicit-model')
+                    self.assertEqual(receipt.get('reasoning_effort'), effort)
+                    self.assertEqual(receipt['conversation_id'], 'conversation-1')
+                    self.assertEqual(receipt['usage']['thinking_tokens'], 5)
+                    self.assertNotIn('denied_actions', receipt)
+
+    def test_stdin_prompt_becomes_the_argument_and_its_size_is_bounded(self):
+        payload = self.payload(self.run_helper('antigravity', '--no-search', stdin='stdin prompt\n'))
+        self.assertEqual(payload['argv'][-1], f'--print={RUNTIME.AGENT_REQUEST}\n\nstdin prompt\n')
+        self.assertEqual(payload['stdin'], '')
+        for prompt, message in (('x' * (RUNTIME.ARGUMENT_PROMPT_BYTES + 1), 'Prompt exceeds'), (' \n', 'Empty prompt')):
+            result = self.run_helper('antigravity', stdin=prompt)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(message, self.receipt(result)['diagnostic'])
+        calls = [json.loads(line)['argv'] for line in self.record.read_text().splitlines()]
+        self.assertEqual(sum(any(arg.startswith('--print=') for arg in args) for args in calls), 1)
+
+    def test_open_stdin_is_bounded_by_overall_deadline(self):
+        process = subprocess.Popen(self.command('antigravity', '--timeout', '0.5', prompt=False),
+                                   cwd=self.caller, env=self.env, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            process.wait(timeout=5)
+            self.assertEqual(process.returncode, 124, process.stderr.read())
+            start = json.loads(process.stdout.read().splitlines()[0].split(' ', 1)[1])
+            receipt = json.loads(Path(start['receipt']).read_text())
+            self.assertEqual((receipt['status'], receipt['phase']), ('TIMEOUT', 'prompt'))
+            self.assert_stopped(receipt['child_pid'])
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            for stream in (process.stdin, process.stdout, process.stderr):
+                stream.close()
+
+    def test_error_status_soft_denial_and_missing_result_never_pass(self):
+        for mode, code, status, fragment in (
+                ('agy-error', 1, 'FAILED', "status 'ERROR'"),
+                ('agy-invalid-model', 1, 'FAILED', '(rc=1): invalid model selection;'),
+                ('agy-denied', 1, 'FAILED', 'denied a tool call and ended the turn: command (Bash)'),
+                ('missing', 4, 'MISSING', 'no result event')):
+            with self.subTest(mode=mode):
+                target = self.root / f'{mode} export.md'
+                result = self.run_helper('antigravity', '--out', str(target), mode=mode)
+                self.assertEqual(result.returncode, code, result.stderr)
+                receipt = self.receipt(result)
+                self.assertEqual(receipt['status'], status)
+                self.assertIn(fragment, receipt['diagnostic'])
+                self.assertFalse(target.exists())
+                self.assertEqual(self.watch('antigravity', receipt['receipt']).returncode, 1)
+                if mode == 'agy-denied':
+                    self.assertEqual(receipt['denied_actions'], [{'action': 'command', 'display_name': 'Bash'}])
+                if mode == 'agy-invalid-model':
+                    self.assertEqual(receipt['provider_error'], 'invalid model selection')
+                    self.assertNotIn('model', receipt)
+
+    def test_read_only_run_that_changes_the_git_tree_fails(self):
+        plain = self.receipt(self.run_helper('antigravity', '--cd', str(self.target), mode='agy-touch'))
+        self.assertEqual((plain['status'], plain['tree_check']), ('DONE', 'skipped: not a git work tree'))
+        (self.target / 'touched.txt').unlink()
+        self.git_target()
+        clean = self.receipt(self.run_helper('antigravity', '--cd', str(self.target)))
+        self.assertEqual((clean['status'], clean['tree_check']), ('DONE', 'unchanged'))
+        result = self.run_helper('antigravity', '--cd', str(self.target), mode='agy-touch')
+        self.assertEqual(result.returncode, 1)
+        receipt = self.receipt(result)
+        self.assertEqual((receipt['status'], receipt['tree_check']), ('FAILED', 'changed'))
+        self.assertIn('read-only run modified the workspace: ?? touched.txt', receipt['diagnostic'])
+        self.assertNotIn('output', receipt)
+        (self.target / 'touched.txt').unlink()
+        write = self.receipt(self.run_helper('antigravity', '--cd', str(self.target),
+                                             '--sandbox', 'workspace-write', mode='agy-touch'))
+        self.assertEqual(write['status'], 'DONE')
+        self.assertNotIn('tree_check', write)
+
+    def test_network_is_rejected_for_sandboxed_modes(self):
+        for sandbox in ('read-only', 'workspace-write'):
+            result = self.run_helper('antigravity', '--sandbox', sandbox, '--network')
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('--network is not supported', result.stderr)
+            self.assertNotIn('_RUN_START', result.stdout)
+        self.assertFalse(self.record.exists())
+        self.assertEqual(self.run_helper('antigravity', '--sandbox', 'danger-full-access', '--network').returncode, 0)
+
+    def test_cli_selection_capabilities_lifecycle_lines_and_watcher(self):
+        selected = self.bin / 'agy'
+        old = self.run_helper('antigravity', '--cli', str(selected), mode='old-version')
+        self.assertEqual(old.returncode, 2)
+        self.assertIn('lacks capabilities: --print , --mode ,', old.stderr)
+        renamed = self.bin / 'agy renamed'
+        selected.rename(renamed)
+        self.assertEqual(self.run_helper('antigravity').returncode, 127)
+        self.env['ANTIGRAVITY_BIN'] = str(renamed)
+        done = self.run_helper('antigravity')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.receipt(done)['cli'], str(renamed))
+        lines = done.stdout.splitlines()
+        self.assertTrue(lines[0].startswith('ANTIGRAVITY_RUN_START '), done.stdout)
+        self.assertTrue(lines[-1].startswith('ANTIGRAVITY_RUN_EXIT '), done.stdout)
+        failed = self.run_helper('antigravity', mode='fail')
+        self.assertEqual(failed.returncode, 42)
+        log = self.root / 'antigravity.log'
+        log.write_text(done.stdout + failed.stdout)
+        self.assertTrue(self.watch('antigravity', log).stdout.startswith('FAILED '))
+        self.assertEqual(self.watch('antigravity', log, '--run-id', self.receipt(done)['run_id']).returncode, 0)
+        self.assertEqual(self.run_helper('antigravity', model=None).returncode, 2)
 
 
 if __name__ == '__main__':

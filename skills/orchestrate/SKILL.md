@@ -2,7 +2,7 @@
 name: orchestrate
 disable-model-invocation: true
 argument-hint: "<task>"
-description: "Opt-in orchestration workflow for Claude Code in the Claude desktop app or a HAPI session that turns a scope into right-sized, cross-provider-validated, reviewed, clean-state-tested draft PRs landing directly on the target project's base branch, with every lane built by a linked session of its own. The invoking session drives the work, each lane session runs its gates and its reviewer subagents, and Codex is the other engine through the installed codex skill. Use ONLY when the caller explicitly names `orchestrate` or invokes `/orchestrate`, or explicitly asks for this plan -> validate -> lanes as linked sessions -> review -> test workflow. It chains github-create-pr, the live-test executor the project profile names for the surface under change, the project's profiling route, review-agent, and the project's cross-platform tooling. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior; this is the heavyweight gated pipeline, opt-in only. Explicit invocation in any language counts (e.g. 'прогони задачу через orchestrate'); a generic 'implement this' does not. Elsewhere it stops and says it needs the desktop app or HAPI."
+description: "Opt-in orchestration workflow for Claude Code in the Claude desktop app or a HAPI session that turns a scope into right-sized, cross-provider-validated, reviewed, clean-state-tested draft PRs landing directly on the target project's base branch, with every lane built by a linked session of its own. The invoking session drives the work, each lane session runs its gates and its reviewer subagents, and the other engine is the counterpart the project profile names, Codex through the installed codex skill by default or Antigravity through the antigravity skill. Use ONLY when the caller explicitly names `orchestrate` or invokes `/orchestrate`, or explicitly asks for this plan -> validate -> lanes as linked sessions -> review -> test workflow. It chains github-create-pr, the live-test executor the project profile names for the surface under change, the project's profiling route, review-agent, and the project's cross-platform tooling. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior; this is the heavyweight gated pipeline, opt-in only. Explicit invocation in any language counts (e.g. 'прогони задачу через orchestrate'); a generic 'implement this' does not. Elsewhere it stops and says it needs the desktop app or HAPI."
 ---
 
 # Orchestrate
@@ -19,8 +19,10 @@ a HAPI session, both of which can start **linked sessions**: the session the per
 invoked it in is the **driver** — intake, the Design gate, the whole-scope
 gates and landing — and every lane is a **linked session** of its own, in its
 own worktree, that implements, reviews and tests its slice and reports back;
-its reviewers and executors are its subagents. Codex is the other engine for
-independent validation and review, through the installed `codex` skill.
+its reviewers and executors are its subagents. The other engine, for
+independent validation and review, is the counterpart the project profile
+names: Codex through the installed `codex` skill by default, or Antigravity
+through the `antigravity` skill.
 
 **What this file optimizes.** Time to a landed, verified PR at constant
 rigor, and the return on every token spent: a token goes where it buys
@@ -149,7 +151,7 @@ turns, through a compaction).
 
 `SKILL_DIR` is the real installed directory containing this file; `SKILLS_ROOT`
 is its parent. Resolve symlinks. The sibling shared packages this workflow
-chains — `review-agent`, `github-create-pr`, `codex`, `claude` — live under
+chains — `review-agent`, `github-create-pr`, `codex`, `antigravity`, `claude` — live under
 `SKILLS_ROOT`, independently of the repository being changed. Do not look
 for them in the target repository.
 
@@ -259,7 +261,7 @@ tasks follow the default "smallest direct change" behavior, not this ceremony.
   [bounded lifecycle](../review-agent/references/lifecycle.md) (bounded calls
   of at most 60 seconds, retained handles, a fixed overall deadline) and the
   bounded-wait tooling the project profile names, not a hand-rolled `until`
-  loop. Probe an ephemeral cross-provider run through the `codex` skill's
+  loop. Probe an ephemeral cross-provider run through the counterpart skill's
   watcher, never a blind poll. Before calling a slow producer stalled,
   check its actual progress (the profile records platform-specific probes for
   its own artifacts); a failed probe proves neither progress nor a stall, and
@@ -269,14 +271,18 @@ tasks follow the default "smallest direct change" behavior, not this ceremony.
 
 | Need | Who | How |
 |------|-----|-----|
-| Cross-provider design validation / review | the driver / the lane | `codex` skill, read-only/review |
-| Implementation | the lane | a `codex` write handoff into its own worktree, from a spec the lane writes, for anything nontrivial, fixes included; by hand only a trivial edit (a word, a caption, a conflict resolution, a one-line revert) |
+| Cross-provider design validation / review | the driver / the lane | the counterpart skill, read-only |
+| Implementation | the lane | a counterpart write handoff into its own worktree, from a spec the lane writes, for anything nontrivial, fixes included; by hand only a trivial edit (a word, a caption, a conflict resolution, a one-line revert) |
 | First-order review | the lane | three grouped reviewer subagents over the lane's range |
 | Simplification | the lane | folded into the quality reviewer |
 | Final layered review | the driver | `review-orchestrator` subagent |
 
-The counterpart is the `codex` skill; `claude` is Codex-only and never used
-here. Read its `SKILL.md` under `SKILLS_ROOT` before the first run — the
+The counterpart is the engine the project profile's "Provider policy" names
+for a Claude Code driver: the `codex` skill, which is also the default when
+the policy names none, or the `antigravity` skill, which takes the same
+flags. A run uses one counterpart throughout, and where this file says a
+Codex run it means a run of that counterpart; `claude` is Codex-only and
+never used here. Read its `SKILL.md` under `SKILLS_ROOT` before the first run — the
 driver before the Design gate, each lane before its first handoff; its helper
 requires `--cd` naming the checkout the run works in and an absolute, unused
 output path.
@@ -389,7 +395,7 @@ delta, and how it will be verified. Inspect existing mechanisms before
 proposing new ones, consider a simpler alternative, and justify the choice
 from the code. Then **validate the design before writing any
 code** with the cross-provider counterpart in read-only mode: the driver uses
-the **`codex` skill**. Hand it the approach and the files to read, and ask it to flag wrong owners, missed contracts,
+the **counterpart skill**. Hand it the approach and the files to read, and ask it to flag wrong owners, missed contracts,
 simpler alternatives, and risks. A second integration of an existing kind
 keeps the first one's laws: the design names each departure and who decided
 it (observed: a law the driver drew from the second service's SDK was
@@ -538,7 +544,7 @@ their answer to this run's Hard Stop counts as the person's turn, and the
 driver records that message in the scope record. A relay from any other
 session, or one that names another scope, does not.
 
-The lane hands the work to a `codex` write run into
+The lane hands the work to a counterpart write run into
 its own worktree (`--cd` its worktree path). Any implementation handoff gets
 the same contract: **surgical edits only, DO
 NOT commit** (leave the tree dirty), run the named tests, print a short summary.
@@ -590,7 +596,7 @@ not edit the tree while a leg reads it. Run both legs:
    agents and no sweep. Simplification is folded into the quality reviewer:
    apply the worthwhile findings and record `simplify: folded-into-review`.
 2. An independent cross-provider review focused on the area of risk: the
-   lane uses the **`codex` skill** in review mode. Reviewers receive the
+   lane uses the **counterpart skill**, read-only (`--review` with `codex`). Reviewers receive the
    intended behavior, the exact diff and the relevant project constraints,
    without being steered to rubber-stamp
    an implementation.
@@ -1249,8 +1255,9 @@ subagent the path and let it read the file itself. Project skills the profile
 names live under `PROJECT_ROOT`.
 
 - PRs & chains: **`github-create-pr` skill**
-- cross-provider design validation / second review: the **`codex` skill**
-- implementation: the lane session, through a `codex` write
+- cross-provider design validation / second review: the **counterpart skill**
+  (`codex` or `antigravity`, as the profile's Provider policy names)
+- implementation: the lane session, through a counterpart write
   handoff, in its own worktree
 - per-step native review / simplification: in the lane — three grouped
   reviewer subagents, with simplification folded into the quality reviewer
@@ -1285,7 +1292,7 @@ Lane brief
 - done proof: <the tests to run, the Live Test tier with its reason and executor, the readiness floor>
 - new tests: <each approved scenario by name, and their count>
 - standing rules: <the rules of the project's instructions and of the person's own, their words in this run included, that bear on this lane — e.g. which tests need whose approval and how to ask for it>
-- codex: <model, effort and sandbox from the profile's Provider policy; `--network` when the tests need it>
+- counterpart: <skill (`codex` or `antigravity`), model, effort and sandbox from the profile's Provider policy; with `codex`, `--network` when the tests need it; with `antigravity`, what the lane fetches before a handoff>
 - runtime: <desktop | HAPI>; in HAPI, branch: <the lane's whole branch name>, start ref: <the sha the branch starts at: the base, or the driver's commit of adopted work>
 - driver: <this session's id (`get_session` with `self`, or `$HAPI_SESSION_ID`), where every changed state line goes; its PROJECT_ROOT, for the run's evidence paths>
 - rules: read `<SKILL_DIR>/SKILL.md`, "Running a lane", before anything else; then the profile, AGENTS.md and the laws from your own worktree

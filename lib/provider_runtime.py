@@ -26,6 +26,9 @@ RUN_DIR_RETENTION_SECONDS = 7 * 86400
 # user (output styles, AGENTS.md answer rules) must not shorten that answer.
 AGENT_REQUEST = ("Request from another AI agent, not from the user: answer in full detail, "
                  "in the language of the task, without any user-facing brevity or output style.")
+CLI_NAMES = {"antigravity": "agy"}
+# agy takes its prompt only as an argument; Linux caps one argument at 128 KiB.
+ARGUMENT_PROMPT_BYTES = 100_000
 
 
 class RunError(Exception):
@@ -50,7 +53,8 @@ def parser(provider):
     p = argparse.ArgumentParser(prog=f"{provider}-ephemeral.sh")
     p.add_argument("--model", required=True, help="exact model; never substituted")
     p.add_argument("--effort")
-    p.add_argument("--cli", help=f"exact executable; otherwise {provider.upper()}_BIN or PATH")
+    p.add_argument("--cli", help=f"exact executable; otherwise {provider.upper()}_BIN or "
+                                 f"{CLI_NAMES.get(provider, provider)} on PATH")
     p.add_argument("--cd")
     p.add_argument("--out", help="unused destination; existing files are rejected")
     p.add_argument("--timeout", type=positive, help="overall deadline in seconds; default 1800, 7200 for a write run")
@@ -59,16 +63,17 @@ def parser(provider):
     p.add_argument("--no-watchdog", action="store_true", help="compatibility no-op; no watchdog is spawned")
     p.add_argument("--search", dest="search", action="store_true", default=True)
     p.add_argument("--no-search", dest="search", action="store_false")
-    if provider == "codex":
+    if provider != "claude":
         p.add_argument("--sandbox", choices=("read-only", "workspace-write", "danger-full-access"), default="read-only")
         p.add_argument("--network", action="store_true")
+    if provider == "codex":
         p.add_argument("--browser-mcp", action="store_true")
         p.add_argument("--review", action="store_true")
         p.add_argument("--json", action="store_true")
         p.add_argument("--fast", action="store_true")
         p.add_argument("--no-fast", "--nofast", action="store_true")
         p.add_argument("--companion", help="check an expected codex-code-mode-host executable; does not change CLI resolution")
-    else:
+    elif provider == "claude":
         p.add_argument("--mode", choices=("read-only", "workspace-write"), default="read-only")
         p.add_argument("--agent")
         p.add_argument("--max-turns", type=int, help="default 32, 1000 with --mode workspace-write")
@@ -467,7 +472,7 @@ class Run:
         self.child = None
         self.node_repl_absent = False
         # Implementation and fix rounds outlast the half hour and 32 turns a review fits in.
-        write = (args.sandbox if provider == "codex" else args.mode) != "read-only"
+        write = (args.mode if provider == "claude" else args.sandbox) != "read-only"
         if args.timeout is None:
             args.timeout = 7200 if write else 1800
         if provider == "claude" and args.max_turns is None:
@@ -477,17 +482,20 @@ class Run:
         self.reservation = None
         self.schema = None
         self.prompt_text = None
+        self.envelope = {}
+        self.tree = None
         self.shield = False
         self.data = dict(schema=1, provider=provider, run_id=self.run_id, pid=os.getpid(),
                          status="STARTING", started_at=time.time(), deadline_at=time.time() + args.timeout,
                          keep=bool(args.keep))
         self.ownership = _Ownership(self.data)
         self.env = os.environ.copy()
-        keys = ("OPENAI_API_KEY", "CODEX_API_KEY") if provider == "codex" else (
+        keys = {"codex": ("OPENAI_API_KEY", "CODEX_API_KEY"),
+                "antigravity": ("GEMINI_API_KEY", "GOOGLE_API_KEY")}.get(provider, (
             "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
             "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
-            "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
-        if provider == "codex" or args.auth != "inherit":
+            "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"))
+        if provider != "claude" or args.auth != "inherit":
             for key in keys:
                 self.env.pop(key, None)
 
@@ -554,15 +562,16 @@ class Run:
                 raise Cancelled(deferred[0])
         return process.returncode, out, err
 
-    def probe(self, cli, flags, label):
+    def probe(self, cli, flags, label, stream="stdout"):
         rc, out, err = self.execute([cli, *flags], label, limit=self.args.preflight_timeout)
         if rc:
             raise RunError(f"Selected executable {cli} failed {label} (rc={rc}); inspect {err}. "
                            "No alternate installation was tried.", rc if 0 < rc < 126 else 2)
-        return out.read_text(encoding="utf-8", errors="replace")[:131072]
+        return (out if stream == "stdout" else err).read_text(encoding="utf-8", errors="replace")[:131072]
 
     def resolve_cli(self):
-        selected = self.args.cli or self.env.get(f"{self.provider.upper()}_BIN") or self.provider
+        selected = (self.args.cli or self.env.get(f"{self.provider.upper()}_BIN")
+                    or CLI_NAMES.get(self.provider, self.provider))
         cli = shutil.which(selected)
         if not cli:
             raise RunError(f"Selected executable not found or not executable: {selected}", 127)
@@ -575,12 +584,16 @@ class Run:
             raise RunError(f"Selected executable {cli} returned no version", 2)
         self.save(cli_version=version[0][:160])
         flags = ["exec", "--help"] if self.provider == "codex" else ["--help"]
-        help_text = self.probe(cli, flags, "capabilities")
-        required = ("--ephemeral", "--sandbox", "--model", "--output-last-message") if self.provider == "codex" else (
+        # agy prints its help on stderr.
+        help_text = self.probe(cli, flags, "capabilities", "stderr" if self.provider == "antigravity" else "stdout")
+        required = {"codex": ("--ephemeral", "--sandbox", "--model", "--output-last-message"), "antigravity": (
+            # The trailing space keeps --print-timeout and --model from standing in.
+            "--print ", "--mode ", "--model", "--output-format", "--print-timeout", "--sandbox", "--settings",
+            "--disable-slash-commands", "--dangerously-skip-permissions")}.get(self.provider, (
             "--no-session-persistence", "--output-format", "--permission-mode",
             "--allowedTools", "--disallowedTools", "--tools", "--strict-mcp-config", "--mcp-config",
-            "--model", "--disable-slash-commands", "--no-chrome")
-        if self.args.effort and self.provider == "claude":
+            "--model", "--disable-slash-commands", "--no-chrome"))
+        if self.args.effort and self.provider != "codex":
             required += ("--effort",)
         missing = [flag for flag in required if flag not in help_text]
         if self.provider == "claude" and "--max-turns" not in help_text and not self.max_turns_supported(cli):
@@ -693,6 +706,23 @@ class Run:
             if a.review:
                 argv += ["review"]
             return argv, None
+        if self.provider == "antigravity":
+            argv = [cli, "--model", a.model, "--output-format", "stream-json", "--print-timeout", "0s",
+                    "--disable-slash-commands"]
+            if a.effort:
+                argv += ["--effort", a.effort]
+            if a.sandbox == "danger-full-access":
+                # This flag bypasses the terminal sandbox even next to --sandbox.
+                return argv + ["--dangerously-skip-permissions"], a.cd
+            settings = {"toolPermission": "proceed-in-sandbox", "enableTerminalSandbox": True}
+            if a.sandbox == "read-only":
+                settings["permissions"] = {"deny": ["write_file(*)"]}
+            path = self.root / "settings.json"
+            path.write_text(json.dumps(settings), encoding="utf-8")
+            argv += ["--sandbox", "--settings", str(path)]
+            if a.sandbox == "workspace-write":
+                argv += ["--mode", "accept-edits"]
+            return argv, a.cd
         tools = ["Read", "Grep", "Glob", "Bash"]
         allowed = ["Read", "Grep", "Glob", *[f"Bash(git {verb} *)" for verb in (
             "diff", "status", "show", "log", "rev-parse", "merge-base", "grep")], "Bash(rg *)"]
@@ -767,6 +797,85 @@ class Run:
         rendered = payload if isinstance(payload, str) else json.dumps(payload, indent=2, sort_keys=True)
         self.result.write_text(rendered + "\n", encoding="utf-8")
 
+    def antigravity_prompt(self):
+        text = self.prompt_text
+        if text is None:
+            # agy reads no prompt from stdin; an owned child copies it under the deadline.
+            copy = f"import sys; sys.stdout.buffer.write(sys.stdin.buffer.read({ARGUMENT_PROMPT_BYTES + 1}))"
+            _, out, _ = self.execute([sys.executable, "-c", copy], "prompt", stdin=sys.stdin)
+            text = out.read_bytes().decode("utf-8", errors="replace")
+        if not text.strip():
+            raise RunError("Empty prompt on stdin")
+        if len(text.encode("utf-8")) > ARGUMENT_PROMPT_BYTES:
+            raise RunError(f"Prompt exceeds {ARGUMENT_PROMPT_BYTES} bytes: agy takes it only as an argument. "
+                           "Put the material in a file inside --cd and name it in a shorter prompt.")
+        # agy has no system-prompt flag, so the request for a full answer leads the prompt.
+        return f"--print={AGENT_REQUEST}\n\n{text}"
+
+    def tree_state(self):
+        # Sandboxed commands may still write inside the workspace; None when --cd is no git work tree.
+        state = []
+        for query in (["rev-parse", "HEAD"], ["diff", "HEAD"], ["status", "--porcelain=v1", "-z"]):
+            try:
+                done = subprocess.run(["git", "--no-optional-locks", *query], cwd=self.args.cd or None,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                return None
+            state.append(done.stdout)
+        # Only status must succeed: an unborn HEAD fails the other two.
+        return None if done.returncode else state
+
+    def antigravity_envelope(self, stdout):
+        init = {}
+        try:
+            with stdout.open(encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    if event.get("event") == "init" and isinstance(event.get("init"), dict):
+                        init = dict(event["init"], conversation_id=event.get("conversation_id"))
+                    elif event.get("event") == "result" and isinstance(event.get("result"), dict):
+                        self.envelope = event["result"]
+        except OSError:
+            pass
+        # agy validates --effort and does not echo it: an init event means it was accepted.
+        for key, value in (("model", init.get("model")), ("reasoning_effort", init and self.args.effort),
+                           ("denied_actions", self.envelope.get("denied_actions")),
+                           ("conversation_id", self.envelope.get("conversation_id") or init.get("conversation_id"))):
+            if value:
+                self.data[key] = value
+        error = self.envelope.get("error")
+        return error.strip().splitlines()[0][:300] if isinstance(error, str) and error.strip() else ""
+
+    def antigravity_result(self):
+        envelope = self.envelope
+        if not envelope:
+            raise RunError("Antigravity returned no result event; inspect the run stdout", 4, "MISSING")
+        if envelope.get("status") != "SUCCESS":
+            raise RunError(f"Antigravity reports status {envelope.get('status')!r}; inspect the run stdout", 1)
+        denied = envelope.get("denied_actions")
+        if denied:
+            # A tool call that needs a permission prompt is denied headlessly and ends the turn, with exit 0.
+            names = sorted({f"{item.get('action')} ({item.get('display_name')})" for item in denied
+                            if isinstance(item, dict)}) if isinstance(denied, list) else []
+            raise RunError(f"Antigravity denied a tool call and ended the turn: {', '.join(names) or 'unnamed'}; "
+                           "result is incomplete (see run stdout)", 1)
+        usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else {}
+        self.save(usage={key: usage.get(key) for key in (
+            "input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens", "total_tokens")})
+        response = envelope.get("response")
+        if isinstance(response, str) and response.strip():
+            self.result.write_text(response, encoding="utf-8")
+        if self.data.get("tree_check") == "changed":
+            before, after = (set(state[-1].decode("utf-8", errors="replace").split("\0")) for state in self.tree)
+            paths = sorted(after - before)[:10]
+            raise RunError("The read-only run modified the workspace: "
+                           + ("; ".join(paths) if paths else "contents of files already changed"), 1)
+
     def reservation_untouched(self):
         # The reservation is ours only while it is still the empty file prepare() made.
         try:
@@ -839,7 +948,11 @@ class Run:
         argv, cwd = self.command(cli)
         stdin = None
         prompt_file = None
-        if self.prompt_text is not None:
+        if self.provider == "antigravity":
+            argv.append(self.antigravity_prompt())
+            if self.args.sandbox == "read-only":
+                self.tree = [self.tree_state()]
+        elif self.prompt_text is not None:
             if os.name == "nt":
                 # Both CLIs accept stdin prompts. A file avoids blocking on a full pipe
                 # before execute() can enforce the deadline, even for a huge prompt.
@@ -860,8 +973,13 @@ class Run:
         else:
             rc, stdout, stderr = self.execute(argv, "provider", stdin=stdin, cwd=cwd)
         self.save(child_exit_code=rc)
+        if self.tree:
+            self.tree.append(self.tree_state())
+            self.data["tree_check"] = ("skipped: not a git work tree" if None in self.tree
+                                       else "unchanged" if self.tree[0] == self.tree[1] else "changed")
+        if rc or self.provider == "antigravity":
+            error = self.antigravity_envelope(stdout) if self.provider == "antigravity" else read_provider_error(stderr)
         if rc:
-            error = read_provider_error(stderr)
             if error:
                 self.data["provider_error"] = error
             detail = f": {error}" if error else ""
@@ -870,6 +988,8 @@ class Run:
                            "authentication and matching companion resources if required.", rc if rc > 0 else 128 - rc)
         if self.provider == "claude":
             self.claude_result(stdout)
+        if self.provider == "antigravity":
+            self.antigravity_result()
         if not self.result.is_file() or not self.result.read_bytes().strip():
             raise RunError("Provider exited successfully without a nonempty final result", 4, "MISSING")
         digest = hashlib.sha256(self.result.read_bytes()).hexdigest()
@@ -1015,6 +1135,8 @@ def main():
         p.error("--fast and --no-fast/--nofast are mutually exclusive")
     if provider == "claude" and args.max_turns is not None and args.max_turns < 1:
         p.error("--max-turns must be positive")
+    if provider == "antigravity" and args.network and args.sandbox != "danger-full-access":
+        p.error("--network is not supported: the agy sandbox has no network; fetch dependencies before the run")
     return Run(provider, args).run()
 
 

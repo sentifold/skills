@@ -224,9 +224,13 @@ report along with the leg or lenses that were lost.
 
 Read the sibling provider skill before invoking its helper. From Codex use
 `$SKILLS_ROOT/claude/SKILL.md` and
-`$SKILLS_ROOT/claude/scripts/claude-ephemeral.sh`; from Claude use
-`$SKILLS_ROOT/codex/SKILL.md` and
-`$SKILLS_ROOT/codex/scripts/codex-ephemeral.sh`. Do not look for those files in
+`$SKILLS_ROOT/claude/scripts/claude-ephemeral.sh`; from Claude use the
+counterpart the target profile's `## Provider policy` names — `codex`, also
+the default when it names none (`$SKILLS_ROOT/codex/SKILL.md` and
+`$SKILLS_ROOT/codex/scripts/codex-ephemeral.sh`), or `antigravity`
+(`$SKILLS_ROOT/antigravity/SKILL.md` and
+`$SKILLS_ROOT/antigravity/scripts/antigravity-ephemeral.sh`, the same flags).
+Do not look for those files in
 the target repository. Use `--cd` naming a checkout whose working tree is the
 reviewed snapshot, because the leg opens the files it reads there:
 `PROJECT_ROOT` when its tree is that snapshot, else a clean checkout of the
@@ -308,10 +312,10 @@ Never hardcode a model in this skill or an agent def. Resolve the model and
 effort for each provider leg from, in order:
 
 1. The target profile's `## Provider policy` section (see
-   [the project contract](references/project-contract.md)): per leg (`codex`,
-   `claude`), the exact model, the effort, and optionally the CLI selection
-   the helper's `--cli` accepts. Pass those values verbatim as `--model` and
-   `--effort`.
+   [the project contract](references/project-contract.md)): per leg (`codex`
+   or `antigravity`, `claude`), the exact model, the effort, and optionally the
+   CLI selection the helper's `--cli` accepts. Pass those values verbatim as
+   `--model` and `--effort`.
 2. The user's explicit instruction for this run, which overrides the profile.
 3. Otherwise ask; a missing policy is a blocking question, not a license to
    guess or silently downgrade.

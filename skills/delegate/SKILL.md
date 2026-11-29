@@ -2,7 +2,7 @@
 name: delegate
 disable-model-invocation: true
 argument-hint: "<task>"
-description: "Opt-in workflow for Claude Code that takes one medium task — one PR in one repository — to a validated, reviewed, tested draft PR in two layers: the invoking session, on whatever model the person started it on, designs, writes the spec, judges the diff and lands; Codex, through the installed codex skill, reads the code, writes it, fixes it and gives the diff its second read. No lanes, no linked sessions, no reviewer fan-out. Use ONLY when the caller explicitly names `delegate` or invokes `/delegate`, or explicitly asks for this spec -> Codex writes -> the session reviews loop by description. It chains github-create-pr, review-agent's pass as its final gate, and the live-test executor the project profile names for the surface under change. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior. Explicit invocation in any language counts (e.g. 'прогони задачу через delegate'); a generic 'implement this' does not. A scope that needs several PRs, a second repository or a conditional gate stops and names `/orchestrate`."
+description: "Opt-in workflow for Claude Code that takes one medium task — one PR in one repository — to a validated, reviewed, tested draft PR in two layers: the invoking session, on whatever model the person started it on, designs, writes the spec, judges the diff and lands; the counterpart engine the project profile names — Codex through the installed codex skill by default, or Antigravity through the antigravity skill — reads the code, writes it, fixes it and gives the diff its second read. No lanes, no linked sessions, no reviewer fan-out. Use ONLY when the caller explicitly names `delegate` or invokes `/delegate`, or explicitly asks for this spec -> the counterpart writes -> the session reviews loop by description. It chains github-create-pr, review-agent's pass as its final gate, and the live-test executor the project profile names for the surface under change. Do NOT auto-trigger from ordinary 'plan and implement' / feature / bugfix requests — those follow the project's AGENTS.md default behavior. Explicit invocation in any language counts (e.g. 'прогони задачу через delegate'); a generic 'implement this' does not. A scope that needs several PRs, a second repository or a conditional gate stops and names `/orchestrate`."
 ---
 
 # Delegate
@@ -11,8 +11,12 @@ Take **one medium task** — one PR in one repository — to a **validated,
 reviewed, tested draft PR** on the project's base branch, in two layers and no
 more. The session the person invoked it in is the first: it decides the
 design, writes the spec, judges the diff, talks to the person and lands.
-Codex, through the installed `codex` skill, is the second: it reads the code,
-writes it, fixes it and gives the diff its second read. It is `orchestrate`
+The counterpart engine is the second: it reads the code, writes it, fixes it
+and gives the diff its second read. It is the engine the project profile's
+"Provider policy" names for a Claude Code driver — Codex through the installed
+`codex` skill, also the default when the policy names none, or Antigravity
+through the `antigravity` skill — and one run uses one. This file calls it
+Codex throughout. It is `orchestrate`
 for a scope that is a single lane: the same gates in the same order, without
 lanes, linked sessions or a reviewer fan-out, because the session is its own
 first reader and one fresh pass reads the whole change.
@@ -53,7 +57,7 @@ project's default behavior.
 
 `SKILL_DIR` is the real installed directory containing this file; `SKILLS_ROOT`
 is its parent. Resolve symlinks. The sibling packages this workflow uses —
-`codex`, `github-create-pr` and `review-agent` — live under `SKILLS_ROOT`,
+`codex`, `antigravity`, `github-create-pr` and `review-agent` — live under `SKILLS_ROOT`,
 never in the target repository.
 
 `PROJECT_ROOT` is the session's own checkout (`git rev-parse --show-toplevel`),
@@ -91,9 +95,12 @@ consent boundary.
 | The final review of the whole change | a `review-orchestrator` subagent of the session | `review-agent`'s pass, with a Codex leg of its own |
 | A hands-on live run or probe | a subagent of the session | the executor the profile names for the surface |
 
-Read the `codex` skill's [`SKILL.md`](../codex/SKILL.md) and its
-[runtime findings](../codex/references/runtime-findings.md) once, before the
-first run: the helper requires an explicit `--model`, `--cd` naming
+Read the counterpart skill's `SKILL.md` and runtime findings once, before the
+first run — [`codex`](../codex/SKILL.md) and its
+[findings](../codex/references/runtime-findings.md), or
+[`antigravity`](../antigravity/SKILL.md) and its
+[findings](../antigravity/references/runtime-findings.md), whose helper takes
+the same flags: the helper requires an explicit `--model`, `--cd` naming
 `PROJECT_ROOT` and an absolute, unused `--out` path. The model and effort
 come from the person's instruction for this run, else the profile's "Provider
 policy", else **ask**; never a hardcoded model, a lower effort or a wider
@@ -236,7 +243,8 @@ Spec
 ```
 
 Launch the write run (`--sandbox workspace-write`, `--cd` at `PROJECT_ROOT`,
-`--network` only when the checks need it) in the background and end the turn.
+`--network` only when the checks need it; with `antigravity`, which has none,
+fetch what they need first) in the background and end the turn.
 Paths that sandbox keeps read-only — the runtime findings list them — are
 asked for as a diff between markers, which the session applies. When the run
 returns, read its report and confirm the tree holds what the spec named and

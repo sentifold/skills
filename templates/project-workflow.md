@@ -129,4 +129,8 @@ run without one, and an unattended orchestrate run stops here without it.
 
 - Codex leg: model `<exact model id>`, effort `<effort>`.
 - Claude leg: model `<exact model id>`, effort `<effort>`.
+- Counterpart for a Claude Code driver: `<codex or antigravity>`. With
+  `antigravity`, an `Antigravity leg:` line of the same form replaces the
+  Codex one: for example model `gemini-4-neon`, effort `xhigh` for design
+  validation and review and `high` for implementation handoffs.
 - CLI selection: `<value the helper's --cli accepts, or "default">`.

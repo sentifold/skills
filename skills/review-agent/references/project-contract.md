@@ -47,6 +47,11 @@ effort, plus an optional CLI selection when the default executable is wrong:
 - Codex sandbox: danger-full-access (bubblewrap denied)   # optional, see below
 ```
 
+A Claude Code driver's counterpart is Codex, through the `codex` skill. A
+policy line `Counterpart for a Claude Code driver: antigravity` makes it
+Antigravity instead, through the `antigravity` skill, with its model and
+effort on an `Antigravity leg:` line of the same form.
+
 The skill reads this section, lets the user's explicit instruction for a run
 override it, and otherwise asks; without the section every chained gate stops
 at that question. Judgment work belongs on strong tiers, so a policy naming a

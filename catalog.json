@@ -10,7 +10,8 @@
         "claude": [
           "review-agent",
           "github-create-pr",
-          "codex"
+          "codex",
+          "antigravity"
         ]
       }
     },
@@ -23,7 +24,8 @@
         "claude": [
           "review-agent",
           "github-create-pr",
-          "codex"
+          "codex",
+          "antigravity"
         ]
       }
     },
@@ -38,7 +40,8 @@
           "claude"
         ],
         "claude": [
-          "codex"
+          "codex",
+          "antigravity"
         ]
       },
       "required_files": [
@@ -96,6 +99,20 @@
         "lib/provider_runtime.py",
         "skills/codex/LICENSE.txt",
         "skills/codex/references/runtime-findings.md"
+      ]
+    },
+    {
+      "name": "antigravity",
+      "runtimes": [
+        "claude"
+      ],
+      "requires": {},
+      "required_files": [
+        "skills/antigravity/scripts/antigravity-ephemeral.sh",
+        "skills/antigravity/scripts/antigravity-watch.sh",
+        "lib/provider_runtime.py",
+        "skills/antigravity/LICENSE.txt",
+        "skills/antigravity/references/runtime-findings.md"
       ]
     },
     {

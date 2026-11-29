@@ -1,0 +1,107 @@
+---
+name: antigravity
+description: >-
+  Run Google's Antigravity CLI (agy) headlessly for an explicitly requested
+  second opinion, cross-provider review, or implementation handoff on a Gemini
+  model. Requires an explicit model, defaults to read-only, and records a
+  bounded run with a verified result receipt. Do not invoke merely because
+  another model might be helpful.
+license: MIT
+metadata:
+  author: Sentifold Inc
+  version: "1.0.0"
+  repository: https://github.com/sentifold/skills
+---
+
+# Antigravity
+
+Use the selected Antigravity installation and its saved Google sign-in.
+Resolve this skill's absolute directory from the loaded `SKILL.md`; a global
+symlink is supported. Keep the target repository as the working directory. The
+installed release must include its shared `lib/provider_runtime.py`; copying
+this skill folder alone is not a supported installation.
+
+```bash
+ANTIGRAVITY_SKILL_DIR="/absolute/path/to/loaded/antigravity"
+bash "$ANTIGRAVITY_SKILL_DIR/scripts/antigravity-ephemeral.sh" \
+  --model <requested-model> --cd /absolute/repository \
+  --out /absolute/unused-answer.md -- "Review the current diff for correctness."
+```
+
+The helper keeps the [`codex` skill](../codex/SKILL.md)'s flag names and its
+whole run contract, so a caller changes engine by changing the skill name.
+That file is the reference for the run directory (here
+`$TMPDIR/antigravity-<run_id>-*`), the `--out` reservation, the retention
+sweep, deadlines (1800 seconds read-only, 7200 for a write run, `--timeout`),
+process-group cleanup, exit codes, platform requirements and the watcher's
+statuses; the lifecycle lines are `ANTIGRAVITY_RUN_START` and
+`ANTIGRAVITY_RUN_EXIT`, and the watcher is `scripts/antigravity-watch.sh`.
+This file states only what differs. Read
+[references/runtime-findings.md](references/runtime-findings.md) before
+delegating real work.
+
+## Execution
+
+- `--model` is required and never substituted; `agy models` lists the ids.
+  `--effort` is passed through when given. An unknown model or an effort the
+  model lacks fails the run with the CLI's own message in `provider_error`.
+- Choose `--cli /exact/executable` or `ANTIGRAVITY_BIN`; otherwise the first
+  PATH `agy`. The preflight requires `agy --version` and the flags the helper
+  uses in `agy --help`, with no fallback.
+- `--cd` is the run's working directory and workspace.
+- `--sandbox read-only` (default) runs `agy --sandbox` with session settings
+  `toolPermission: proceed-in-sandbox`, `enableTerminalSandbox: true` and a
+  `write_file(*)` deny rule: shell commands run inside the terminal sandbox
+  and the edit tools are refused. The sandbox still lets a command write
+  inside the workspace and the temp directories, so when `--cd` is a git work
+  tree the helper compares `HEAD`, `git diff HEAD` and `git status
+  --porcelain` before and after: a changed tree is a `FAILED` receipt whose
+  `diagnostic` lists the new entries. `tree_check` records `unchanged`,
+  `changed` or `skipped: not a git work tree`; changes to ignored files and to
+  the contents of untracked files are not seen.
+- `--sandbox workspace-write` adds `--mode accept-edits` and drops the deny
+  rule: edits and commands, writes confined to the workspace and temp
+  directories. Use it only for an authorized implementation handoff.
+- `--sandbox danger-full-access` passes `--dangerously-skip-permissions`
+  alone, which bypasses the sandbox entirely. Explicit choice only; nothing
+  escalates to it.
+- `--network` is a usage error in the sandboxed modes: the sandbox has no
+  network and no verified way to open it. Fetch dependencies (`cargo fetch`,
+  `npm ci`) before a write handoff. `--search`/`--no-search` are accepted for
+  parity and change nothing. There is no `--review`, `--json` or `--fast`: a
+  review is a read-only run whose prompt carries the review instruction.
+- Pass the prompt after `--`, or pipe it on stdin. `agy` takes a prompt only
+  as an argument, so the helper reads stdin itself, under the run deadline,
+  and a prompt over 100,000 bytes is a usage failure (exit 2): put the
+  material in a file inside `--cd` and name it. The prompt is led by one line
+  asking for a full answer to another agent, and `--disable-slash-commands`
+  keeps a leading `/` from being parsed as a command.
+
+## Result
+
+`result.txt` is the `response` of the final `result` event of
+`--output-format stream-json`; the events stay in `provider.stdout`. Beyond
+the codex fields the receipt records `model` (from the `init` event),
+`reasoning_effort` (the `--effort` passed, once the CLI accepted it: `agy`
+validates but does not echo it), `conversation_id`, `usage`, `tree_check` and
+`denied_actions`.
+
+A run is `FAILED`, whatever the exit code, when the result's `status` is not
+`SUCCESS` or when `denied_actions` is not empty: headless `agy` auto-denies a
+tool call that needs a permission prompt, ends the turn there and still exits
+0 with `SUCCESS`. The `diagnostic` names the denied action. An empty response
+is `MISSING`.
+
+## Configuration and access
+
+The helper clears `GEMINI_API_KEY` and `GOOGLE_API_KEY`, so the saved Google
+sign-in is used instead of pay-per-use API billing; it **does not guarantee
+subscription billing**. Never print keys or settings files to diagnose it.
+User settings (`~/.gemini/antigravity-cli/settings.json`), hooks
+(`~/.gemini/config/hooks.json`) and MCP servers
+(`~/.gemini/config/mcp_config.json`) are inherited: no per-run flag disables
+them. `agy` has no ephemeral mode: every run saves a conversation, named by
+the receipt's `conversation_id` (`agy conversations list`, `clean`).
+
+Verified on macOS with `agy` 1.5.20. The terminal sandbox on Linux and the
+whole helper on native Windows are unverified.
