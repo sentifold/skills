@@ -555,19 +555,23 @@ first.** A start is refused in a turn that another session's message or an
 automated event began, and a finished background task or subagent begins
 such a turn. So from the person's word that the run may go (the invocation,
 their answer to a Hard Stop, "run it without me") until the last lane of the
-scope is started, the driver ends its turn only for a Hard Stop. Whatever
-the starts wait for — a Design validation, any other background run — is
-waited for inside the turn, in bounded calls one after another: the
-counterpart skill's watcher, or a bounded shell wait (observed: a driver told
-"start them, I am away" ended its turn to wait for a review subagent, the
-start was refused in the turn that subagent's report began, and eleven lanes
-stood for 2 h 40 min; it later held one turn for 41 minutes and started ten
-lanes in it). Then it starts every lane of the scope in that turn, the ones
-beyond the concurrent-lane cap and the ones that build on another lane's
-commit too: no start waits for a slot or for a predecessor's commit. A
-refused start is not retried and not left as a proposal card, which drops the
-lane's base and branch: the driver tells the person that one message from
-them in its session starts the lanes. A lane within the
+scope is started, the driver ends its turn only for a Hard Stop. What the
+starts wait for is a run whose result the driver can read inside the turn: a
+Design validation is a counterpart run, watched in the bounded calls of the
+counterpart skill's watcher, one after another. A subagent's report comes
+only as a notification that begins a later turn, so no start waits on one;
+where the person asks for one before the starts, the driver tells them,
+before it ends the turn, that the starts will need a message from them
+(observed: a driver told "start them, I am away" ended its turn to wait for a
+review subagent, the start was refused in the turn that subagent's report
+began, and eleven lanes stood for 2 h 40 min; it later held one turn for 41
+minutes and started ten lanes in it). Then it starts every lane of the scope
+in that turn, the ones beyond the concurrent-lane cap and the ones that build
+on another lane's commit too: no start waits for a slot or for a
+predecessor's commit. A start refused for the turn it came in is not retried
+and not left as a proposal card, which drops the lane's base and branch: the
+driver tells the person that one message from them in its session starts the
+lanes. A lane within the
 cap whose base already holds what it builds on starts at once. Every other
 lane provisions its worktree, reports `ready` and parks: its warm build, its
 tests and its code wait for the driver's `go` (SendMessage, by the lane's
