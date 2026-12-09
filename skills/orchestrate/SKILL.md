@@ -232,9 +232,11 @@ tasks follow the default "smallest direct change" behavior, not this ceremony.
 - **Never wait idle.** If the only thing running is a single background op and
   any lane has ready work, start that work before waiting. Before any
   stop-and-ask, bring every other lane to a running state so the wait overlaps
-  machine work instead of freezing it. A lane is never waited on: the driver
-  ends its turn and the runtime continues it when the lanes report, and a lane
-  that needs an answer sooner messages it.
+  machine work instead of freezing it. Once every lane is started, a lane is
+  never waited on: the driver ends its turn and the runtime continues it when
+  the lanes report, and a lane that needs an answer sooner messages it.
+  Before that, the driver keeps the person's turn (see
+  [phase 3](#3--implement-in-a-lane-session)).
 - **Delegate for isolation, not lower quality.** A lane is a session, not a
   subagent: it keeps a context of its own across turns and hands the driver
   a line, not its transcript. Inside a session,
@@ -548,13 +550,28 @@ screenshot, after both designs were implemented). `gh pr list --search` over the
 runtime's agent listing (`ListAgents`) and the session list (`list_peers` in HAPI) are cheap; an overlap found early is a
 scope question, found late it is a restack.
 
-**Start lanes in turns the person began, within the cap.** A start is refused
-in a turn that another session's message or an automated event began — a
-background validation's completion notification begins such a turn — so the
-driver watches its Design validations inside the person's turn, in the
-bounded watcher calls the counterpart skill gives it, and starts the lanes in
-that same turn, or in the one after a Hard Stop's answer: every lane of the
-scope at once, the ones beyond the concurrent-lane cap too. A lane within the
+**Start every lane in the turn the person began, and do not end that turn
+first.** A start is refused in a turn that another session's message or an
+automated event began, and a finished background task or subagent begins
+such a turn. So from the person's word that the run may go (the invocation,
+their answer to a Hard Stop, "run it without me") until the last lane of the
+scope is started, the driver ends its turn only for a Hard Stop. What the
+starts wait for is a run whose result the driver can read inside the turn: a
+Design validation is a counterpart run, watched in the bounded calls of the
+counterpart skill's watcher, one after another. A subagent's report comes
+only as a notification that begins a later turn, so no start waits on one;
+where the person asks for one before the starts, the driver tells them,
+before it ends the turn, that the starts will need a message from them
+(observed: a driver told "start them, I am away" ended its turn to wait for a
+review subagent, the start was refused in the turn that subagent's report
+began, and eleven lanes stood for 2 h 40 min; it later held one turn for 41
+minutes and started ten lanes in it). Then it starts every lane of the scope
+in that turn, the ones beyond the concurrent-lane cap and the ones that build
+on another lane's commit too: no start waits for a slot or for a
+predecessor's commit. A start refused for the turn it came in is not retried
+and not left as a proposal card, which drops the lane's base and branch: the
+driver tells the person that one message from them in its session starts the
+lanes. A lane within the
 cap whose base already holds what it builds on starts at once. Every other
 lane provisions its worktree, reports `ready` and parks: its warm build, its
 tests and its code wait for the driver's `go` (SendMessage, by the lane's
