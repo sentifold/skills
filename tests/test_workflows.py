@@ -374,7 +374,7 @@ class WorkflowPackageTests(unittest.TestCase):
             self.assertIn(rule, review)
         self.assertIn("every named cross-provider leg returned usable final answers",
                       flat("skills/review-agent/references/lifecycle.md"))
-        for rule in ("Run each selected engine's command as its own `Bash` call",
+        for rule in ("Run each selected engine's command as its own backgrounded shell call",
                      "two calls sent in the same message for two", "the report waits for all of them",
                      '> "$RUN-codex.log" 2>&1', '> "$RUN-antigravity.log" 2>&1',
                      '--out "$RUN-codex.md"', '--out "$RUN-antigravity.md"',
