@@ -1,14 +1,14 @@
 ---
 name: cross-review
 description: >-
-  Review a change with the other engine from Claude Code, read-only: Codex,
-  Antigravity, or both in parallel with one merged report, with the engines,
-  models and efforts named in the invocation or in the project profile, else
-  asked for; there is no default. Use when the user asks for a review by
-  Codex or by Neon ("codex review", "ревью кодексом", "neon review", "ревью
-  неоном", "ревью обоими", "/cross-review"), optionally
-  naming the scope: a branch, a PR, a commit or the uncommitted changes. A
-  generic review request that names neither goes to /code-review instead.
+  Review a change with another engine, read-only: Codex, Antigravity, or both
+  in parallel with one merged report, with the engines, models and efforts
+  named in the invocation or in the project profile, else asked for; there is
+  no default. Use when the user asks for a review by Codex or by Neon ("codex
+  review", "ревью кодексом", "neon review", "ревью неоном", "ревью обоими",
+  "/cross-review"), optionally naming the scope: a branch, a PR, a commit or
+  the uncommitted changes. A generic review request that names neither stays
+  with the session's own review instead.
 license: MIT
 metadata:
   author: Sentifold Inc
@@ -19,8 +19,8 @@ metadata:
 # Cross review
 
 One review of one scope by the **review engines**, one or both of `codex`
-and `antigravity`, launched from Claude Code through each one's sibling
-skill's helper. They are the engines the invocation names
+and `antigravity`, launched through each one's sibling skill's helper. They
+are the engines the invocation names
 ("/cross-review codex neon", "обоими", "on both"), else the profile's
 `Review engines:` line, else the profile's **counterpart** alone. With two,
 both read-only runs start in parallel on the same scope, in one message,
@@ -96,12 +96,12 @@ When the profile's Provider policy names a CLI selection for an engine, add
 `--cli <that value>` to that engine's command only: the model check
 afterwards does not show which installation or account ran it.
 
-Run each selected engine's command as its own `Bash` call with
-`run_in_background: true`, never with `&`: one call for one engine, two calls
-sent in the same message for two. The harness notifies you when each exits;
-the report waits for all of them. Tell the user they are running, on which
-engines, models and efforts, what scope they cover, and that a high-effort
-review usually takes several minutes and can take up to an hour.
+Run each selected engine's command as its own backgrounded shell call, never
+detached with `&`: one call for one engine, two calls sent in the same message
+for two. The runtime notifies you when each exits; the report waits for all of
+them. Tell the user they are running, on which engines, models and efforts,
+what scope they cover, and that a high-effort review usually takes several
+minutes and can take up to an hour.
 
 The prompt, in English, filled in for the resolved scope. The Antigravity
 helper has no review mode, so its prompt must give every exact ref and diff
