@@ -104,7 +104,7 @@ namespace away a shared authentication session.
 With `ask` on a line, every run stops at that question unless its invocation
 answers it: nothing here has a default. A maintainer who wants unattended
 orchestrate runs replaces `ask` with the engine, and with the exact model id
-and effort for that leg (for Codex, for example, model `gpt-6.2-astra`,
+and effort for that leg (for Codex, for example, model `gpt-6.3-astra`,
 effort `xhigh`).
 
 A project that wants Gemini as the Claude Code driver's counterpart writes
@@ -125,7 +125,7 @@ misses. The policy then carries both leg lines:
 
 - Counterpart for a Claude Code driver: antigravity.
 - Review engines: codex, antigravity.
-- Codex leg: model `gpt-6.2-astra`, effort `xhigh`.
+- Codex leg: model `gpt-6.3-astra`, effort `xhigh`.
 - Antigravity leg: model `gemini-4-neon`, effort `xhigh` for design validation
   and review, `high` for implementation handoffs.
 

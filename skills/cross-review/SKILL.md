@@ -33,7 +33,7 @@ a model id; an effort); else from the project profile's "Provider policy"
 question for everything missing — and offer to create the profile from the
 release's `templates/project-workflow.md` with the answer written into its
 Provider policy, so the next run does not ask. Never fall back to Codex and
-never insert a model. A profile may name, for example, `gpt-6.2-astra` at
+never insert a model. A profile may name, for example, `gpt-6.3-astra` at
 `xhigh` for Codex or `gemini-4-neon` at `xhigh` for Antigravity.
 
 What is fixed here, whatever was chosen:
