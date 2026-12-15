@@ -225,9 +225,15 @@ two jobs:
   mechanism the outcome does not need, the risks.
 
 Ask for both between markers, per the `codex` skill's output contract. Fold
-minor refinements in and go on. A design the run redirects is revised and
-validated once more; a second redirect is a **Design gate failure — stop and
-ask**. With the paths the run named, check work in flight on the same surface
+minor refinements in and go on: the place, or the existing helper that does
+what the draft chose. A recommendation to add, replace or drop a mechanism is
+not minor, however few its lines: the run attacked the session's design, and
+nothing has attacked the run's (observed: a one-line mechanism folded in as
+a refinement reached three consumers the design had not named; the first
+code review found them, and the next round took it back). Taking it
+redirects the design. A design the run redirects is revised and validated
+once more; a second redirect is a **Design gate failure — stop and ask**.
+With the paths the run named, check work in flight on the same surface
 — the open PRs whose changed files meet them (`gh pr list --limit 200 --json
 number,title,files`): an overlap found now is a scope question, found later a
 rebase.
@@ -271,9 +277,13 @@ Paths that sandbox keeps read-only — the runtime findings list them — are
 asked for as a diff between markers, which the session applies. When the run
 returns, read its report and confirm the tree holds what the spec named and
 nothing else (`git status --porcelain`, `git diff --stat`). A contradiction
-Codex reports in the spec is the design's to answer, not the next prompt's to
-paper over. A run that died mid-write is resumed on its partial tree with a
-resume note, as the runtime findings say, and is the same round.
+or an error Codex reports in the spec is the design's to answer, not the next
+prompt's to paper over. When a run that died mid-write, or a spec that answer
+corrected, leaves work to do before the round's review, the writer is resumed
+on the uncommitted tree with a resume note, as the runtime findings say, and
+it is the same round: a round is one tree reviewed, however many write runs
+it took (observed: one run met two spec errors and had to choose the count
+itself).
 
 ### 3 — Review in rounds — **Code Review gate**
 

@@ -11,7 +11,9 @@ Choose an overall budget before launching: honor a user/project budget; absent
 one use a 30-minute review budget per chunk and provider helper timeouts
 within it, passed as `--timeout`, since a helper's own default is the whole
 30 minutes (observed: chunks of 180–750 changed lines took 385–555 s at
-`xhigh`; a pass over 1,858 lines, unchunked, about 40 minutes). A
+`xhigh`; a small change can still take as long: five lines took 561 s, and
+69 lines under a subsystem-wide question 1,017 s; a pass over 1,858 lines,
+unchunked, about 40 minutes). A
 budget limits orchestration work, not arbitrary unrelated machine processes.
 
 State progression is explicit:

@@ -273,7 +273,12 @@ landed from the helper's receipt (`status`, `diagnostic`, the result file), not
 from the exit code alone. Pass prompt text without shell interpolation hazards;
 follow the selected helper's supported arguments. Ask the leg open questions,
 never a hypothesis to confirm (observed: a leading check produced a finding
-the orchestrator then dropped).
+the orchestrator then dropped), and tie each to a specific change in the
+range, from which the leg follows the evidence wherever it leads. A question
+about the subsystem at large is answered with the subsystem's older defects
+(observed: asked where any check in a subsystem is made in one statement and
+acted on in another, a leg took 1,017 s over a 69-line change and returned
+nine candidates, eight of them older causes outside the range).
 
 On a narrow pass — a re-run after fixes or the first-order fallback over
 caller-named ranges — the prompt names the files and line regions the leg reads:
