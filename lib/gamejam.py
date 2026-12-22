@@ -482,9 +482,9 @@ class Store:
         origins = data["origins"]
         for key in list(origins):
             entry = origins[key]
-            for name in ("credential", "pending"):
-                if name in entry and entry[name]["expiresAt"] <= self.moment:
-                    del entry[name]
+            # A credential leaves only through revoke(); an expired sign-in needs nothing from the server.
+            if "pending" in entry and entry["pending"]["expiresAt"] <= self.moment:
+                del entry["pending"]
             if not entry:
                 del origins[key]
         temporary = os.path.join(self.directory, "state.json.tmp")
@@ -551,6 +551,7 @@ def cmd_login(args) -> int:
 
 def login_wait(sign_in: str) -> int:
     deadline = time.monotonic() + WAIT_SECONDS
+    replaced = None
     while True:
         with Store() as store:
             data = store.read()
@@ -558,8 +559,7 @@ def login_wait(sign_in: str) -> int:
             moment = store.moment
             credential, pending = entry.get("credential"), entry.get("pending")
             if credential and credential["signIn"] == sign_in and credential["expiresAt"] > moment:
-                emit({"status": "approved", "origin": origin().text})
-                return DONE
+                break
             if not pending or pending["signIn"] != sign_in or pending["expiresAt"] <= moment:
                 emit({"status": "ended"})
                 return FAILED
@@ -589,11 +589,11 @@ def login_wait(sign_in: str) -> int:
                         raise Malformed("/api/auth/device/token")
                     if expires.timestamp() <= moment:
                         raise Failure("the server returned a credential that has already expired; it was not stored")
+                    replaced = entry.get("credential")
                     entry["credential"] = {"token": token, "expiresAt": expires.timestamp(), "signIn": sign_in}
                     del entry["pending"]
                     store.write(data)
-                    emit({"status": "approved", "origin": origin().text})
-                    return DONE
+                    break
                 if result in ("denied", "expired"):
                     del entry["pending"]
                     store.write(data)
@@ -609,6 +609,22 @@ def login_wait(sign_in: str) -> int:
             emit({"status": "pending", "signIn": sign_in, "next": f"login --wait {sign_in}"})
             return PENDING
         time.sleep(min(delay, remaining))
+    emit({"status": "approved", "origin": origin().text, "revoked": revoke(replaced)})
+    return DONE
+
+
+def revoke(credential: dict | None) -> bool | None:
+    if credential is None:
+        return None
+    token = credential["token"]
+    if not B64TOKEN.fullmatch(token):
+        return False
+    SECRETS.add(token)
+    try:
+        api("DELETE", "/api/creator/session", token=token)
+    except Failure:
+        return False
+    return True
 
 
 def cmd_logout(args) -> int:
@@ -618,18 +634,7 @@ def cmd_logout(args) -> int:
         credential = entry.pop("credential", None)
         entry.pop("pending", None)
         store.write(data)
-    revoked = None
-    if credential is not None:
-        revoked = False
-        token = credential["token"]
-        if B64TOKEN.fullmatch(token):
-            SECRETS.add(token)
-            try:
-                api("DELETE", "/api/creator/session", token=token)
-                revoked = True
-            except Failure:
-                pass
-    emit({"signedOut": True, "revoked": revoked, "origin": origin().text})
+    emit({"signedOut": True, "revoked": revoke(credential), "origin": origin().text})
     return DONE
 
 

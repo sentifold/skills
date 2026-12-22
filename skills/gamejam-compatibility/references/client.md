@@ -75,7 +75,7 @@ the account has no creator access. Upload failures say nothing about either.
 | Command | Does | Result |
 | --- | --- | --- |
 | `login` | starts a browser sign-in | `signIn`, `userCode`, `verificationUri`, `verificationUriComplete`, `expiresAt` |
-| `login --wait <signIn>` | waits for the person's approval | `status`: `approved` (0), `pending` (3), `denied` (1) or `ended` (1) |
+| `login --wait <signIn>` | waits for the person's approval | `status`: `approved` (0) with `revoked`, `pending` (3), `denied` (1) or `ended` (1) |
 | `logout` | ends this origin's sign-in, whichever account it is | `signedOut`, `revoked` (`null` when there was none) |
 | `whoami` | shows the signed-in account | `userId`, `email`, `origin` |
 | `reference` | fetches the compatibility reference | the document on stdout; the builder's `id`, `revision`, `hostContract` on stderr |
@@ -139,8 +139,10 @@ Then run `login --wait <signIn>` while it exits 3.
 - `ended` means the code can no longer be approved: it expired, a later sign-in
   replaced it, or the person signed out. Ask before starting again, because
   another run may be signing in.
-- `logout` ends the sign-in locally first, then on the server; `revoked` says
-  whether the server confirmed.
+- A credential leaves the client only with a request to end it on the server:
+  `logout` and a sign-in that replaces it both remove it locally first, then
+  ask the server. `revoked` says whether the server confirmed, and is `null`
+  when there was none.
 
 ## What the client defends, and what it does not
 

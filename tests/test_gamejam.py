@@ -495,6 +495,30 @@ class LoginTests(Case):
         self.assertTrue(all(request.header("Authorization") is None for request in self.fake.requests))
         self.assertEqual(self.read_state()["origins"][self.fake.origin]["credential"]["signIn"], sign_in)
 
+    def test_a_sign_in_that_replaces_a_credential_asks_the_server_to_end_it(self):
+        def approve():
+            sign_in = self.client("login").data["signIn"]
+            self.fake.polls = ["approved"]
+            return self.client("login", "--wait", sign_in)
+
+        def stored():
+            return self.read_state()["origins"][self.fake.origin]["credential"]["token"]
+
+        first = approve()
+        self.assertEqual((first.code, first.data.get("revoked")), (0, None))
+        self.assertEqual(self.fake.seen("DELETE", SESSION), [])
+        old = stored()
+        second = approve()
+        self.assertEqual((second.code, second.data.get("revoked")), (0, True))
+        [revocation] = self.fake.seen("DELETE", SESSION)
+        self.assertEqual(revocation.header("Authorization"), f"Bearer {old}")
+        self.assertNotEqual(stored(), old)
+        self.assertNotIn(old.encode(), second.out + second.err)
+        self.fake.on("DELETE", SESSION, "drop")
+        third = approve()
+        self.assertEqual((third.code, third.data.get("revoked")), (0, False))
+        self.assertEqual(len(self.fake.seen("DELETE", SESSION)), 2)
+
     def test_an_old_approval_never_satisfies_a_new_sign_in_with_the_same_code(self):
         self.fake.polls = ["approved"]
         first = self.client("login").data
@@ -761,13 +785,16 @@ class CredentialFileTests(Case):
         self.assertFalse(os.path.lexists(temporary))
         self.assertEqual(kept.read_text(), "kept")
 
-    def test_expired_entries_and_empty_origins_are_pruned(self):
+    def test_expired_sign_ins_and_empty_origins_are_pruned_but_never_a_credential(self):
         lapsed = time.time() - 1
+        kept = {"token": "old", "expiresAt": lapsed, "signIn": "old"}
         self.write_state({"origins": {
-            "https://old.example.com": {"credential": {"token": "old", "expiresAt": lapsed, "signIn": "old"}},
+            "https://old.example.com": {"credential": kept},
             "https://stale.example.com": {"pending": self.pending("stale", lapsed)}}})
         self.assertEqual(self.client("login").code, 0)
-        self.assertEqual(list(self.read_state()["origins"]), [self.fake.origin])
+        origins = self.read_state()["origins"]
+        self.assertEqual(sorted(origins), sorted(["https://old.example.com", self.fake.origin]))
+        self.assertEqual(origins["https://old.example.com"], {"credential": kept})
 
     def test_401_asks_for_a_new_sign_in_403_says_no_creator_access_and_5xx_says_neither(self):
         self.sign_in()
