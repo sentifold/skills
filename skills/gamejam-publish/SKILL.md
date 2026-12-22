@@ -34,14 +34,9 @@ Nothing is uploaded or published without the author's word.
      compatibility. If the author declines, nothing is uploaded or published.
    - After accepted improvements, rebuild, then repeat steps 3 and 4.
 
-5. **Account.** Run `whoami`.
-   - **If nobody is signed in:** run `login`, show the code with the link, and
-     run `login --wait <signIn>` while it exits 3.
-     - On `ended`, say the code is no longer valid and ask before starting
-       again.
-     - On `denied`, report it.
-   - **After any sign-in,** run `whoami` again.
-   - Show the account and origin. Its `userId` is `U` for every later command.
+5. **Account.** Run `whoami`. If nobody is signed in, sign in as the client
+   reference describes, then run `whoami` again. Show the account and origin.
+   Its `userId` is `U` for every later command.
 
 6. **Which game.**
    - **The manifest names a game:** look for it in `games --account U`.
@@ -85,8 +80,8 @@ Nothing is uploaded or published without the author's word.
      - **`404` on an update:** the named game is not the author's. Go back to
        step 6. Never turn an update into `--new` on your own.
      - **An upload failure:** report it. Running `publish` again is safe.
-     - **`mayHaveAccepted`:** show `submissions --account U`. Get the author's
-       word before publishing again.
+     - **`mayHaveAccepted`, or `publish` cut off by its timeout:** show
+       `submissions --account U`. Get the author's word before publishing again.
    - **From `wait`:** an account mismatch or a `404` means the submission cannot
      be read under this sign-in. Keep the id and never submit again. Run
      `whoami`, tell the author, and follow the id under the account that made
@@ -98,10 +93,8 @@ Nothing is uploaded or published without the author's word.
    - An `unchanged` release may already be public.
    - A new release is in the private part, visible to accounts with access,
      and an admin makes it public.
-   - A rejected build: report the diagnostics as the compatibility skill
-     describes, and offer to fix them.
-   - `failure: infrastructure`: say it is a failure on Gamejam's side. It may
-     need an admin before the same project can succeed.
+   - A failed build: report it as the compatibility skill describes, and offer
+     to fix a rejected one.
 
 The game recorded in `gamejam.json` is how later sessions know what this
 project publishes to: it was written before the submission, so it stays right

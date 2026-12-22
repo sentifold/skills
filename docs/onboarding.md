@@ -90,7 +90,9 @@ and update/rollback. An empty item means an unverified part, not a PASS.
 ## Game authors
 
 The Gamejam skills check a game against the platform's compatibility reference
-and publish it. They need Python 3.11+ and nothing else from this list.
+and publish it. They need Python 3.11+ and nothing else from this list: what
+`doctor` reports about git, gh, the Codex and Claude CLIs and Codex
+`multi_agent` concerns the other skills.
 
 1. **Install.** A fresh installation for an author:
    `python3 install.py plan --package gamejam-publish`, then `apply` and
@@ -103,5 +105,7 @@ and publish it. They need Python 3.11+ and nothing else from this list.
    Gamejam or to publish it. The agent signs the author in through the browser
    with a code. No password passes through the agent.
 3. **Where things live.** The client is `lib/gamejam.py` in this checkout. It
-   keeps the sign-in in `~/.config/gamejam` (`$XDG_CONFIG_HOME/gamejam`, or
-   `%LOCALAPPDATA%\gamejam` on Windows), never inside a project.
+   keeps the sign-in in `$XDG_CONFIG_HOME/gamejam` when that is an absolute
+   path, else `~/.config/gamejam` (`%LOCALAPPDATA%\gamejam` on Windows), never
+   inside a project. Uninstalling leaves the sign-in: ask the agent to sign out
+   first.

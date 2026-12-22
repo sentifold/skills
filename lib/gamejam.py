@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import functools
 import hashlib
 import http.client
 import json
@@ -19,7 +20,6 @@ import ssl
 import stat
 import sys
 import time
-import unicodedata
 import urllib.parse
 from datetime import datetime, timezone
 from typing import NamedTuple
@@ -45,10 +45,15 @@ ART_ROLES = ("poster", "hero", "logo", "backdrop", "trailer")
 B64TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
 FIELD_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 USER_CODE = re.compile(r"[!-~]{1,64}")
-DIGITS = re.compile(r"[0-9]+")
+URL_TEXT = re.compile(r"[!-~]+")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 REFUSED_HEADERS = frozenset(("authorization", "cookie", "proxy-authorization", "transfer-encoding"))
+STATES = ("queued", "building", "published", "passed", "failed")
+FAILURES = ("rejected", "infrastructure")
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 BINARY = getattr(os, "O_BINARY", 0)
+NAME_SURROGATE = 0x20000000
 CONTENTION = (PermissionError,) if WINDOWS else (BlockingIOError,)
 DONE, FAILED, USAGE, PENDING = 0, 1, 2, 3
 SECRETS: set[str] = set()
@@ -102,16 +107,24 @@ class Entry(NamedTuple):
 class Inventory(NamedTuple):
     root: str
     manifest: bytes
-    title: object
+    title: str | None
     game: str | None
     dist: str
     files: list
     snapshot: str
 
 
+class Upload(NamedTuple):
+    entry: Entry
+    parts: urllib.parse.SplitResult
+    pairs: list
+    has_host: bool
+    add_length: bool
+
+
 def scrub(value):
     if isinstance(value, str):
-        for secret in sorted(SECRETS, key=len, reverse=True):
+        for secret in sorted(SECRETS - {""}, key=len, reverse=True):
             value = value.replace(secret, "[redacted]")
         return value
     if isinstance(value, dict):
@@ -146,8 +159,16 @@ def unique_members(pairs):
     return dict(pairs)
 
 
-_origin: Origin | None = None
-_tls: ssl.SSLContext | None = None
+def address(text: str):
+    """The parts of a printable ASCII URL with a host and no user information, or None."""
+    if not URL_TEXT.fullmatch(text):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(text)
+        parts.port  # a port that is not a number in range raises here
+    except ValueError:
+        return None
+    return parts if parts.hostname and parts.username is None else None
 
 
 def allowed_scheme(scheme: str, host: str, what: str) -> None:
@@ -155,35 +176,34 @@ def allowed_scheme(scheme: str, host: str, what: str) -> None:
         raise Failure(f"{what} must use https (http only on localhost)")
 
 
+@functools.cache
 def origin() -> Origin:
-    global _origin
-    if _origin is None:
-        raw = os.environ.get("GAMEJAM_API_URL") or DEFAULT_ORIGIN
-        try:
-            parts = urllib.parse.urlsplit(raw)
-            port = parts.port
-        except ValueError:
-            raise Failure("GAMEJAM_API_URL is not a valid URL") from None
-        if (parts.username is not None or parts.password is not None or not parts.hostname
-                or parts.path not in ("", "/") or parts.query or parts.fragment):
-            raise Failure("GAMEJAM_API_URL must hold only a scheme, a host and an optional port")
-        scheme, host = parts.scheme.lower(), parts.hostname
-        allowed_scheme(scheme, host, "GAMEJAM_API_URL")
-        netloc = f"[{host}]" if ":" in host else host
-        if port is not None and port != (443 if scheme == "https" else 80):
-            netloc += f":{port}"
-        _origin = Origin(scheme, host, port, f"{scheme}://{netloc}")
-    return _origin
+    parts = address(os.environ.get("GAMEJAM_API_URL") or DEFAULT_ORIGIN)
+    if parts is None or parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise Failure("GAMEJAM_API_URL must hold only a scheme, a host and an optional port")
+    scheme, host, port = parts.scheme, parts.hostname, parts.port
+    allowed_scheme(scheme, host, "GAMEJAM_API_URL")
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None and port != (443 if scheme == "https" else 80):
+        netloc += f":{port}"
+    return Origin(scheme, host, port, f"{scheme}://{netloc}")
+
+
+@functools.cache
+def tls() -> ssl.SSLContext:
+    return ssl.create_default_context()
 
 
 def connection(scheme: str, host: str, port: int | None, timeout: float):
-    global _tls
     # http.client reads a port out of a bare IPv6 host when none is given.
     if scheme == "https":
-        if _tls is None:
-            _tls = ssl.create_default_context()
-        return http.client.HTTPSConnection(host, 443 if port is None else port, timeout=timeout, context=_tls)
+        return http.client.HTTPSConnection(host, 443 if port is None else port, timeout=timeout, context=tls())
     return http.client.HTTPConnection(host, 80 if port is None else port, timeout=timeout)
+
+
+def reason(error: Exception) -> str:
+    detail = getattr(error, "strerror", None)
+    return f"{type(error).__name__}: {detail}" if detail else type(error).__name__
 
 
 def parse_answer(data: bytes, route: str):
@@ -212,44 +232,42 @@ def api(method: str, route: str, payload: bytes | None = None, token: str | None
         response = conn.getresponse()
         data = response.read(ANSWER_LIMIT + 1)
     except (OSError, http.client.HTTPException) as error:
-        raise NetworkFailure(f"{method} {route}: network failure ({type(error).__name__})", sent) from None
+        raise NetworkFailure(f"{method} {route}: network failure ({reason(error)})", sent) from None
     finally:
         conn.close()
-    if len(data) > ANSWER_LIMIT:
-        raise Malformed(route)
-    status = response.status
+    status, whole = response.status, len(data) <= ANSWER_LIMIT
     if 200 <= status < 300:
+        if not whole:
+            raise Malformed(route)
         return status, parse_answer(data, route) if data else None
     if 300 <= status < 400:
         raise HTTPFailure(f"{method} {route}: redirect {status} not followed", status)
-    error, candidates = {}, None
+    fields, candidates = {}, None
     try:
-        body = parse_answer(data, route) if data else {}
+        body = parse_answer(data, route) if data and whole else None
         if isinstance(body, dict):
-            error = body.get("error") if isinstance(body.get("error"), dict) else {}
-            candidates = body.get("candidates")
+            if isinstance(body.get("error"), dict):
+                fields = {name: value for name, value in body["error"].items() if isinstance(value, str)}
+            if status == 409 and "candidates" in body:
+                candidates = candidate_views(body["candidates"])
     except Malformed:
         pass
-    code = error.get("code") if isinstance(error.get("code"), str) else None
-    text = error.get("message") if isinstance(error.get("message"), str) else ""
-    field = error.get("field") if isinstance(error.get("field"), str) else None
-    hint = {401: "sign in again: run login", 403: "this account has no creator access"}.get(status)
+    code, text = fields.get("code"), fields.get("message")
     message = f"{method} {route}: {status}" + (f" {code}" if code else "") + (f": {text}" if text else "")
-    failure = HTTPFailure(message + (f" ({hint})" if hint else ""), status, code, field,
-                          candidate_views(candidates) if candidates is not None else None)
-    raise failure
+    hint = {401: "sign in again: run login", 403: "this account has no creator access"}.get(status)
+    if hint and token is not None:
+        message += f" ({hint})"
+    raise HTTPFailure(message, status, code, fields.get("field"), candidates)
 
 
-def need(value, name: str, kind, nullable: bool = False):
+def need(value, name: str, kind, nullable: bool = False, choices=None):
     if not isinstance(value, dict) or name not in value:
         raise Malformed()
     item = value[name]
     if item is None and nullable:
         return None
-    if kind is int:
-        if not isinstance(item, int) or isinstance(item, bool):
-            raise Malformed()
-    elif not isinstance(item, kind):
+    if (not isinstance(item, kind) or kind is int and isinstance(item, bool)
+            or choices is not None and item not in choices):
         raise Malformed()
     return item
 
@@ -269,23 +287,23 @@ def release_view(release: dict) -> dict:
     return view
 
 
-def submission_view(value) -> dict:
+def builder_view(value) -> dict:
     builder = need(value, "builder", dict)
+    return {"id": need(builder, "id", str), "revision": need(builder, "revision", str),
+            "hostContract": need(builder, "hostContract", int)}
+
+
+def submission_view(value) -> dict:
     release = need(value, "release", dict, nullable=True)
-    diagnostics = []
-    for item in need(value, "diagnostics", list):
-        line = item.get("line") if isinstance(item, dict) else None
-        if line is not None and (not isinstance(line, int) or isinstance(line, bool)):
-            raise Malformed()
-        diagnostics.append({"rule": need(item, "rule", str, nullable=True), "severity": need(item, "severity", str),
-                            "message": need(item, "message", str), "file": need(item, "file", str, nullable=True),
-                            "line": line})
+    diagnostics = [{"rule": need(item, "rule", str, nullable=True), "severity": need(item, "severity", str),
+                    "message": need(item, "message", str), "file": need(item, "file", str, nullable=True),
+                    "line": need(item, "line", int, nullable=True) if "line" in item else None}
+                   for item in need(value, "diagnostics", list)]
     return {
         "id": need(value, "id", str), "mode": need(value, "mode", str),
-        "game": need(value, "game", str, nullable=True), "state": need(value, "state", str),
-        "failure": need(value, "failure", str, nullable=True),
-        "builder": {"id": need(builder, "id", str), "revision": need(builder, "revision", str),
-                    "hostContract": need(builder, "hostContract", int)},
+        "game": need(value, "game", str, nullable=True), "state": need(value, "state", str, choices=STATES),
+        "failure": need(value, "failure", str, nullable=True, choices=FAILURES),
+        "builder": builder_view(value),
         "release": release_view(release) if release is not None else None,
         "diagnostics": diagnostics,
         "createdAt": need(value, "createdAt", str), "finishedAt": need(value, "finishedAt", str, nullable=True),
@@ -293,8 +311,7 @@ def submission_view(value) -> dict:
 
 
 def is_link(info) -> bool:
-    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0)
-                                              & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0) & NAME_SURROGATE)
 
 
 def state_directory() -> str:
@@ -303,14 +320,15 @@ def state_directory() -> str:
         drive, rest = os.path.splitdrive(base)
         if not drive or not rest.startswith(("\\", "/")):
             raise Failure("LOCALAPPDATA must be a full path with a drive and a root")
-        return os.path.join(base, "gamejam")
-    configured = os.environ.get("XDG_CONFIG_HOME", "")
-    if os.path.isabs(configured):
-        return os.path.join(configured, "gamejam")
-    home = os.environ.get("HOME", "")
-    if not os.path.isabs(home):
-        raise Failure("HOME must be an absolute path")
-    return os.path.join(home, ".config", "gamejam")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME", "")
+        if not os.path.isabs(base):
+            home = os.environ.get("HOME", "")
+            if not os.path.isabs(home):
+                raise Failure("HOME must be an absolute path")
+            base = os.path.join(home, ".config")
+    # `..` is resolved here, so the placement check and every later use name one directory.
+    return os.path.normpath(os.path.join(base, "gamejam"))
 
 
 def check_placement(directory: str) -> None:
@@ -358,7 +376,7 @@ def open_state_file(path: str, flags: int) -> int:
         except FileNotFoundError:
             pass
     try:
-        fd = os.open(path, flags | NOFOLLOW | BINARY, 0o600)
+        fd = os.open(path, flags | NOFOLLOW | NONBLOCK | BINARY, 0o600)
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise Failure(f"{path} is a link") from None
@@ -377,19 +395,6 @@ def open_state_file(path: str, flags: int) -> int:
         os.close(fd)
         raise Failure(f"{path} {problem}")
     return fd
-
-
-def read_all(fd: int) -> bytes:
-    chunks = []
-    while chunk := os.read(fd, 1 << 16):
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
-def write_all(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    while view:
-        view = view[os.write(fd, view):]
 
 
 def parse_state(raw: bytes, path: str) -> dict:
@@ -460,24 +465,22 @@ class Store:
             os.close(self.lock)
 
     def read(self) -> dict:
+        # A write prunes what had expired at this read, so whatever a caller kept after reading is written.
+        self.moment = time.time()
         path = os.path.join(self.directory, "state.json")
         try:
             fd = open_state_file(path, os.O_RDONLY)
         except FileNotFoundError:
             return {"origins": {}}
-        try:
-            raw = read_all(fd)
-        finally:
-            os.close(fd)
-        return parse_state(raw, path)
+        with os.fdopen(fd, "rb") as handle:
+            return parse_state(handle.read(), path)
 
     def write(self, data: dict) -> None:
-        moment = time.time()
         origins = data["origins"]
         for key in list(origins):
             entry = origins[key]
             for name in ("credential", "pending"):
-                if name in entry and entry[name]["expiresAt"] <= moment:
+                if name in entry and entry[name]["expiresAt"] <= self.moment:
                     del entry[name]
             if not entry:
                 del origins[key]
@@ -490,22 +493,18 @@ class Store:
             if stat.S_ISDIR(info.st_mode) and not is_link(info):
                 raise Failure(f"{temporary} is a directory; remove it")
             os.unlink(temporary)
-        created = False
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW | BINARY, 0o600)
         try:
-            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW | BINARY, 0o600)
-            created = True
-            try:
-                write_all(fd, json_bytes(data) + b"\n")
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(json_bytes(data) + b"\n")
+                handle.flush()
+                os.fsync(handle.fileno())
             os.replace(temporary, os.path.join(self.directory, "state.json"))
         except BaseException:
-            if created:
-                try:
-                    os.unlink(temporary)
-                except OSError:
-                    pass
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
             raise
 
 
@@ -514,12 +513,8 @@ def entry_of(data: dict) -> dict:
 
 
 def check_addresses(uri: str, complete: str, user_code: str) -> None:
-    try:
-        parts = urllib.parse.urlsplit(uri)
-    except ValueError:
-        raise Malformed("/api/auth/device") from None
-    if (parts.scheme != "https" or not parts.hostname or parts.username is not None
-            or parts.password is not None or "#" in uri or not USER_CODE.fullmatch(user_code)
+    parts = address(uri)
+    if (parts is None or parts.scheme != "https" or "#" in uri or not USER_CODE.fullmatch(user_code)
             or complete != uri + "#" + user_code):
         raise Failure("the server returned verification addresses that are not https or do not carry the code; "
                       "nothing is shown")
@@ -528,21 +523,23 @@ def check_addresses(uri: str, complete: str, user_code: str) -> None:
 def cmd_login(args) -> int:
     if args.wait is not None:
         return login_wait(args.wait)
-    _, body = api("POST", "/api/auth/device", json_bytes({"client": DEVICE_CLIENT}))
-    device_code = need(body, "deviceCode", str)
-    SECRETS.add(device_code)
-    user_code, uri = need(body, "userCode", str), need(body, "verificationUri", str)
-    complete = need(body, "verificationUriComplete", str)
-    lifetime, interval = need(body, "expiresIn", int), max(1, need(body, "interval", int))
-    check_addresses(uri, complete, user_code)
-    sign_in = secrets.token_hex(12)
-    moment = time.time()
-    pending = {"signIn": sign_in, "deviceCode": device_code, "userCode": user_code, "verificationUri": uri,
-               "verificationUriComplete": complete, "expiresAt": moment + lifetime, "interval": interval,
-               "nextPollAt": moment + interval}
     with Store() as store:
         data = store.read()
-        entry_of(data)["pending"] = pending
+        _, body = api("POST", "/api/auth/device", json_bytes({"client": DEVICE_CLIENT}))
+        device_code = need(body, "deviceCode", str)
+        SECRETS.add(device_code)
+        user_code, uri = need(body, "userCode", str), need(body, "verificationUri", str)
+        complete = need(body, "verificationUriComplete", str)
+        lifetime, interval = need(body, "expiresIn", int), max(1, need(body, "interval", int))
+        if lifetime <= 0:
+            raise Malformed("/api/auth/device")
+        check_addresses(uri, complete, user_code)
+        sign_in = secrets.token_hex(12)
+        moment = time.time()
+        entry_of(data)["pending"] = {"signIn": sign_in, "deviceCode": device_code, "userCode": user_code,
+                                     "verificationUri": uri, "verificationUriComplete": complete,
+                                     "expiresAt": moment + lifetime, "interval": interval,
+                                     "nextPollAt": moment + interval}
         store.write(data)
     emit({"signIn": sign_in, "userCode": user_code, "verificationUri": uri, "verificationUriComplete": complete,
           "expiresAt": iso(moment + lifetime), "origin": origin().text, "next": f"login --wait {sign_in}"})
@@ -590,6 +587,8 @@ def login_wait(sign_in: str) -> int:
                         raise Malformed("/api/auth/device/token") from None
                     if expires.tzinfo is None:
                         raise Malformed("/api/auth/device/token")
+                    if expires.timestamp() <= time.time():
+                        raise Failure("the server returned a credential that has already expired; it was not stored")
                     entry["credential"] = {"token": token, "expiresAt": expires.timestamp(), "signIn": sign_in}
                     del entry["pending"]
                     store.write(data)
@@ -659,16 +658,14 @@ def cmd_whoami(args) -> int:
 
 def cmd_reference(args) -> int:
     _, body = api("GET", "/api/creator/compatibility")
-    builder, document = need(body, "builder", dict), need(body, "document", str)
-    view = {"id": need(builder, "id", str), "revision": need(builder, "revision", str),
-            "hostContract": need(builder, "hostContract", int)}
+    view, document = builder_view(body), need(body, "document", str)
     if not document.strip():
         raise Failure("the server returned an empty reference")
     try:
         data = document.encode("utf-8")
     except UnicodeEncodeError:
         raise Malformed("/api/creator/compatibility") from None
-    sys.stderr.write(json.dumps({"builder": view}, ensure_ascii=True) + "\n")
+    progress(json_bytes({"builder": view}).decode("ascii"))
     sys.stdout.buffer.write(data)
     sys.stdout.flush()
     return DONE
@@ -695,9 +692,9 @@ def cmd_submissions(args) -> int:
 
 
 def cmd_wait(args) -> int:
+    deadline = time.monotonic() + WAIT_SECONDS
     token, _ = signed_in(args.account)
     route = "/api/creator/submissions/" + urllib.parse.quote(args.id, safe="")
-    deadline = time.monotonic() + WAIT_SECONDS
     while True:
         _, body = api("GET", route, token=token)
         submission = submission_view(need(body, "submission", dict))
@@ -706,16 +703,12 @@ def cmd_wait(args) -> int:
             return DONE if submission["state"] != "failed" else FAILED
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            emit({"submission": submission, "next": f"wait {submission['id']}"})
+            emit({"submission": submission, "next": f"wait {submission['id']} --account {args.account}"})
             return PENDING
         time.sleep(min(FOLLOW_SECONDS, remaining))
 
 
-class _Number:
-    __slots__ = ()
-
-
-NUMBER = _Number()
+NUMBER = object()
 
 
 def refuse_constant(name: str):
@@ -733,25 +726,15 @@ def parse_manifest(raw: bytes) -> dict:
         # Numbers stay unconverted: the manifest is sent as its bytes, never re-encoded.
         manifest = json.loads(text, object_pairs_hook=unique_members, parse_constant=refuse_constant,
                               parse_int=lambda _: NUMBER, parse_float=lambda _: NUMBER)
+        json.dumps(manifest, ensure_ascii=False, default=lambda _: 0).encode("utf-8")
     except RecursionError:
         raise Failure("gamejam.json is nested too deeply") from None
+    except UnicodeEncodeError:
+        raise Failure("gamejam.json holds a lone surrogate escape") from None
     except ValueError as error:
         raise Failure(f"gamejam.json is not valid JSON: {error}") from None
     if not isinstance(manifest, dict):
         raise Failure("gamejam.json must hold one JSON object")
-    pending = [manifest]
-    while pending:
-        value = pending.pop()
-        items = list(value.items()) if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
-        for key, item in items:
-            for text in (key, item):
-                if isinstance(text, str):
-                    try:
-                        text.encode("utf-8")
-                    except UnicodeEncodeError:
-                        raise Failure("gamejam.json holds a lone surrogate escape") from None
-            if isinstance(item, (dict, list)):
-                pending.append(item)
     return manifest
 
 
@@ -760,9 +743,7 @@ def valid_path(path: str) -> bool:
         encoded = path.encode("utf-8")
     except UnicodeEncodeError:
         return False
-    if not encoded or len(encoded) > 512 or "\\" in path:
-        return False
-    if any(unicodedata.category(character) == "Cc" for character in path):
+    if not encoded or len(encoded) > 512 or "\\" in path or CONTROL.search(path):
         return False
     return all(part not in ("", ".", "..") and len(part.encode("utf-8")) <= 255 for part in path.split("/"))
 
@@ -779,8 +760,7 @@ def named_art(manifest: dict) -> set:
 
 
 def kept_art(path: str) -> bool:
-    parts = path.split("/")
-    return valid_path(path) and ":" not in path and len(parts) >= 2 and parts[0] == "card"
+    return valid_path(path) and ":" not in path and path.startswith("card/")
 
 
 def identity(info) -> tuple:
@@ -789,16 +769,22 @@ def identity(info) -> tuple:
     return info.st_dev, info.st_ino
 
 
+def open_regular(location: str, name: str):
+    """A binary reader of a regular file, opened without following a final link or waiting on a pipe."""
+    fd = os.open(location, os.O_RDONLY | NOFOLLOW | NONBLOCK | BINARY)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise Failure(f"{name} is not a regular file")
+    return os.fdopen(fd, "rb")
+
+
 def hashed(location: str, path: str, size: int) -> Entry:
-    digest, count = hashlib.sha256(), 0
-    fd = os.open(location, os.O_RDONLY | NOFOLLOW | BINARY)
-    with os.fdopen(fd, "rb") as handle:
-        while chunk := handle.read(1 << 20):
-            digest.update(chunk)
-            count += len(chunk)
+    with open_regular(location, path) as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        count = handle.tell()
     if count != size:
         raise Failure(f"{path} changed while it was read; take the inventory again")
-    return Entry(path, digest.hexdigest(), size, location)
+    return Entry(path, digest, size, location)
 
 
 def walk_dist(root: str, dist: str) -> list:
@@ -834,7 +820,7 @@ def walk_dist(root: str, dist: str) -> list:
             if not valid_path(path):
                 raise Failure(f"{path!r} is not a valid submission path (UTF-8, at most 512 bytes, no backslash "
                               "or control character, components of at most 255 bytes)")
-            info = child.stat(follow_symlinks=False)
+            info = os.lstat(child.path)
             if is_link(info):
                 raise Failure(f"{path} is a link; links are never sent")
             if stat.S_ISDIR(info.st_mode):
@@ -874,11 +860,8 @@ def take_inventory(project: str) -> Inventory:
         raise Failure(f"{root} has no gamejam.json") from None
     if is_link(info) or not stat.S_ISREG(info.st_mode):
         raise Failure("gamejam.json must be a regular file, not a link")
-    fd = os.open(manifest_path, os.O_RDONLY | NOFOLLOW | BINARY)
-    try:
-        raw = read_all(fd)
-    finally:
-        os.close(fd)
+    with open_regular(manifest_path, "gamejam.json") as handle:
+        raw = handle.read()
     manifest = parse_manifest(raw)
     dist, game = manifest.get("dist"), manifest.get("game")
     if not isinstance(dist, str):
@@ -896,7 +879,8 @@ def take_inventory(project: str) -> Inventory:
     files.sort(key=lambda entry: entry.path)
     records = [[entry.path, entry.sha256, entry.size] for entry in files]
     snapshot = hashlib.sha256(json_bytes({"files": records, "manifest": hashlib.sha256(raw).hexdigest()})).hexdigest()
-    return Inventory(root, raw, manifest.get("title"), game, dist, files, snapshot)
+    title = manifest.get("title")
+    return Inventory(root, raw, title if isinstance(title, str) else None, game, dist, files, snapshot)
 
 
 def reviewed(project: str, snapshot: str) -> Inventory:
@@ -907,11 +891,14 @@ def reviewed(project: str, snapshot: str) -> Inventory:
     return inventory
 
 
+def file_list(inventory: Inventory) -> list:
+    return [{"path": entry.path, "sha256": entry.sha256, "bytes": entry.size} for entry in inventory.files]
+
+
 def cmd_inventory(args) -> int:
     inventory = take_inventory(args.project)
-    emit({"project": inventory.root, "title": inventory.title if isinstance(inventory.title, str) else None,
-          "game": inventory.game, "dist": inventory.dist,
-          "files": [{"path": entry.path, "sha256": entry.sha256, "bytes": entry.size} for entry in inventory.files],
+    emit({"project": inventory.root, "title": inventory.title, "game": inventory.game, "dist": inventory.dist,
+          "files": file_list(inventory),
           "totals": {"files": len(inventory.files), "bytes": sum(entry.size for entry in inventory.files)},
           "snapshot": inventory.snapshot})
     return DONE
@@ -920,66 +907,58 @@ def cmd_inventory(args) -> int:
 def cmd_match(args) -> int:
     inventory = reviewed(args.project, args.snapshot)
     token, _ = signed_in(args.account)
-    title = inventory.title if isinstance(inventory.title, str) else ""
-    files = [{"path": entry.path, "sha256": entry.sha256, "bytes": entry.size} for entry in inventory.files]
-    _, body = api("POST", "/api/creator/games/match", json_bytes({"title": title, "files": files}), token=token)
+    request = json_bytes({"title": inventory.title or "", "files": file_list(inventory)})
+    _, body = api("POST", "/api/creator/games/match", request, token=token)
     emit({"candidates": candidate_views(need(body, "candidates", list))})
     return DONE
 
 
-def upload_headers(pairs: list, size: int) -> bool:
+def checked_upload(entry: Entry, method: str, url: str, pairs: list) -> Upload:
+    if method != "PUT":
+        raise Failure("an upload instruction is not a PUT; nothing more was sent")
+    parts = address(url)
+    if parts is None or parts.fragment:
+        raise Failure("an upload instruction holds a malformed address; nothing more was sent")
+    allowed_scheme(parts.scheme, parts.hostname, "an upload address")
     names, length = set(), None
     for name, value in pairs:
         if (not isinstance(value, str) or not FIELD_NAME.fullmatch(name)
                 or any(character != "\t" and not " " <= character <= "~" for character in value)):
-            raise Failure("an upload instruction holds a malformed header; nothing was sent")
+            raise Failure("an upload instruction holds a malformed header; nothing more was sent")
         lower = name.lower()
         if lower in names:
-            raise Failure("an upload instruction repeats a header; nothing was sent")
+            raise Failure("an upload instruction repeats a header; nothing more was sent")
         if lower in REFUSED_HEADERS:
-            raise Failure(f"an upload instruction carries {name}; nothing was sent")
+            raise Failure(f"an upload instruction carries {name}; nothing more was sent")
         names.add(lower)
         if lower == "content-length":
             length = value
-    if size == 0 and length is not None:
-        raise Failure("an upload instruction gives a length for an empty file; nothing was sent")
-    if size and (length is None or not DIGITS.fullmatch(length) or int(length) != size):
-        raise Failure("an upload instruction does not carry the file's length; nothing was sent")
-    return "host" in names
+    if length is not None and length != str(entry.size):
+        raise Failure("an upload instruction gives a length other than the file's; nothing more was sent")
+    return Upload(entry, parts, pairs, "host" in names, length is None)
 
 
-def put(entry: Entry, method: str, url: str, pairs: list) -> None:
-    if method != "PUT":
-        raise Failure("an upload instruction is not a PUT; nothing was sent")
-    try:
-        parts = urllib.parse.urlsplit(url)
-        port = parts.port
-    except ValueError:
-        raise Failure("an upload instruction holds a malformed address; nothing was sent") from None
-    if not parts.hostname or parts.username is not None or parts.password is not None or parts.fragment:
-        raise Failure("an upload instruction holds a malformed address; nothing was sent")
-    allowed_scheme(parts.scheme.lower(), parts.hostname, "an upload address")
-    has_host = upload_headers(pairs, entry.size)
-    fd = os.open(entry.location, os.O_RDONLY | NOFOLLOW | BINARY)
-    with os.fdopen(fd, "rb") as handle:
+def put(upload: Upload) -> None:
+    entry, parts = upload.entry, upload.parts
+    with open_regular(entry.location, entry.path) as handle:
         data = handle.read(entry.size + 1)
     if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.sha256:
         raise Failure(f"{entry.path} changed since the inventory; take the inventory again")
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    conn = connection(parts.scheme.lower(), parts.hostname, port, SOCKET_SECONDS)
+    conn = connection(parts.scheme, parts.hostname, parts.port, SOCKET_SECONDS)
     try:
-        conn.putrequest("PUT", target, skip_host=has_host, skip_accept_encoding=True)
-        for name, value in pairs:
+        conn.putrequest("PUT", target, skip_host=upload.has_host, skip_accept_encoding=True)
+        for name, value in upload.pairs:
             conn.putheader(name, value)
-        if not entry.size:
-            conn.putheader("Content-Length", "0")
+        if upload.add_length:
+            conn.putheader("Content-Length", str(entry.size))
         conn.endheaders()
         if data:
             conn.send(data)
         response = conn.getresponse()
         response.read(1 << 16)
     except (OSError, http.client.HTTPException) as error:
-        raise Failure(f"uploading {entry.path} failed ({type(error).__name__})") from None
+        raise Failure(f"uploading {entry.path} failed ({reason(error)})") from None
     finally:
         conn.close()
     if 200 <= response.status < 300:
@@ -992,81 +971,79 @@ def put(entry: Entry, method: str, url: str, pairs: list) -> None:
 
 
 def submission_body(members: dict, inventory: Inventory) -> bytes:
-    files = [{"path": entry.path, "sha256": entry.sha256, "bytes": entry.size} for entry in inventory.files]
     # The manifest goes byte for byte: the server compares numbers by their spelling.
     return (json_bytes(members)[:-1] + b',"manifest":' + inventory.manifest
-            + b',"files":' + json_bytes(files) + b"}")
+            + b',"files":' + json_bytes(file_list(inventory)) + b"}")
 
 
-def submit(token: str, inventory: Inventory, members: dict, target: str | None) -> int:
+def submit(token: str, inventory: Inventory, members: dict, target: str | None, account: str) -> int:
     if not inventory.files:
         raise Failure(f"the output directory {inventory.dist} holds no files; build the project first")
-    distinct, by_digest = [], {}
+    by_digest = {}
     for entry in inventory.files:
-        if entry.sha256 not in by_digest:
-            by_digest[entry.sha256] = entry
-            distinct.append({"sha256": entry.sha256, "bytes": entry.size})
+        by_digest.setdefault(entry.sha256, entry)
+    distinct = [{"sha256": digest, "bytes": entry.size} for digest, entry in by_digest.items()]
     last = None
     for _ in range(ROUNDS):
         if last is not None:
             progress(f"{last}; asking for uploads again")
         _, body = api("POST", "/api/creator/uploads", json_bytes({"files": distinct}), token=token)
-        instructions = []
+        uploads = []
         for item in need(body, "missing", list):
-            upload = need(item, "upload", dict)
-            url = need(upload, "url", str)
+            given = need(item, "upload", dict)
+            url = need(given, "url", str)
             SECRETS.add(url)
-            instructions.append((need(item, "sha256", str), need(upload, "method", str), url,
-                                 list(need(upload, "headers", dict).items())))
-            need(upload, "expiresAt", str)
-        progress(f"uploads: {len(instructions)} of {len(distinct)} distinct files missing")
+            entry = by_digest.get(need(item, "sha256", str))
+            if entry is None:
+                raise Failure("the server listed a file that was not asked for; nothing more was sent")
+            uploads.append(checked_upload(entry, need(given, "method", str), url,
+                                          list(need(given, "headers", dict).items())))
+        progress(f"uploads: {len(uploads)} of {len(distinct)} distinct files missing")
         try:
-            for digest, method, url, pairs in instructions:
-                if digest not in by_digest:
-                    raise Failure("the server listed a file that was not asked for; nothing more was sent")
-                put(by_digest[digest], method, url, pairs)
+            for upload in uploads:
+                put(upload)
         except Replan as replan:
             last = replan
             continue
-        if instructions:
-            progress(f"uploaded {len(instructions)} files")
+        if uploads:
+            progress(f"uploaded {len(uploads)} files")
         try:
             status, answer = api("POST", "/api/creator/submissions", submission_body(members, inventory), token=token)
-        except Malformed:
-            raise may_have_accepted() from None
+        except Malformed as failure:
+            raise may_have_accepted(failure) from None
         except NetworkFailure as failure:
             if failure.sent:
-                raise may_have_accepted() from None
+                raise may_have_accepted(failure) from None
             raise
         except HTTPFailure as failure:
             if failure.status == 400 and failure.code == "VALIDATION" and failure.field == "files":
                 last = failure
                 continue
             if failure.status >= 500 and failure.status != 503:
-                raise may_have_accepted() from None
+                raise may_have_accepted(failure) from None
             raise
         try:
             if status == 200 and need(answer, "unchanged", bool):
                 emit({"unchanged": True, "game": target, "release": release_view(need(answer, "release", dict))})
                 return DONE
             submission = submission_view(need(answer, "submission", dict))
-        except Malformed:
-            raise may_have_accepted() from None
+        except Malformed as failure:
+            raise may_have_accepted(failure) from None
         progress(f"accepted submission {submission['id']}")
-        emit({"submission": submission, "next": f"wait {submission['id']}"})
+        emit({"submission": submission, "next": f"wait {submission['id']} --account {account}"})
         return PENDING
     raise last
 
 
-def may_have_accepted() -> Failure:
-    return Failure("the server may have accepted the submission: list submissions before submitting again",
-                   mayHaveAccepted=True)
+def may_have_accepted(cause: Failure) -> Failure:
+    return Failure(f"{cause}; the server may have accepted the submission: list submissions before submitting again",
+                   **cause.details, mayHaveAccepted=True)
 
 
 def cmd_check(args) -> int:
     inventory = reviewed(args.project, args.snapshot)
     token, _ = signed_in(args.account)
-    return submit(token, inventory, {"mode": "check"}, None)
+    return submit(token, inventory, {"mode": "check"}, None, args.account)
 
 
 def cmd_publish(args) -> int:
@@ -1081,11 +1058,16 @@ def cmd_publish(args) -> int:
     else:
         members = {"mode": "publish", "game": inventory.game}
     token, _ = signed_in(args.account)
-    return submit(token, inventory, members, inventory.game)
+    return submit(token, inventory, members, inventory.game, args.account)
 
 
-def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="gamejam.py", description="Gamejam creator client")
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Usage(message)
+
+
+def parser() -> Parser:
+    root = Parser(prog="gamejam.py", description="Gamejam creator client")
     commands = root.add_subparsers(dest="command", required=True)
     commands.add_parser("login").add_argument("--wait", metavar="SIGN_IN")
     for name in ("logout", "whoami", "reference"):
@@ -1113,8 +1095,8 @@ COMMANDS = {"login": cmd_login, "logout": cmd_logout, "whoami": cmd_whoami, "ref
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parser().parse_args(argv)
     try:
+        args = parser().parse_args(argv)
         return COMMANDS[args.command](args)
     except Failure as failure:
         details = {key: value for key, value in failure.details.items() if value is not None}

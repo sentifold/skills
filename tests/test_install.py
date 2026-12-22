@@ -329,9 +329,10 @@ class InstallerTests(unittest.TestCase):
     def test_partial_failure_restores_adopted_links_and_new_files(self):
         adopted = self.fixture_link(".agents/skills/github-create-pr", "before installation")
         review = self.home / ".agents/skills/review-agent"
+        agent = self.locations.claude / "agents/review-orchestrator.md"
         plan = self.plan(adopt={"github-create-pr"})
-        # The journal is write 1, so the change at index i is write i + 2; fail on the next one.
-        failing = [change.path for change in plan.changes].index(review) + 3
+        # The journal is write 1, so the change at index i is write i + 2; fail on the one after the agent file.
+        failing = [change.path for change in plan.changes].index(agent) + 3
         real_write = install.write_state
         calls = 0
         in_place = []
@@ -340,14 +341,15 @@ class InstallerTests(unittest.TestCase):
             nonlocal calls
             calls += 1
             if calls == failing:
-                in_place.append((os.readlink(adopted), review.is_symlink()))
+                in_place.append((os.readlink(adopted), review.is_symlink(), agent.is_file()))
                 raise OSError("simulated full disk")
             real_write(path, state)
 
         with patch.object(install, "write_state", fail_once):
             with self.assertRaisesRegex(install.InstallError, "changes rolled back"):
                 install.apply(plan)
-        self.assertEqual(in_place, [(str(self.root / "skills/github-create-pr"), True)])
+        self.assertEqual(in_place, [(str(self.root / "skills/github-create-pr"), True, True)])
+        self.assertFalse(agent.exists())
         self.assertEqual(os.readlink(adopted), "before installation")
         self.assertFalse(self.locations.receipt.exists())
         self.assertFalse((self.home / ".claude/skills/orchestrate").is_symlink())
@@ -379,8 +381,9 @@ class InstallerTests(unittest.TestCase):
             with self.subTest(error=type(error).__name__):
                 adopted = self.fixture_link(".agents/skills/github-create-pr", "before installation")
                 review = self.home / ".agents/skills/review-agent"
+                agent = self.locations.claude / "agents/review-orchestrator.md"
                 plan = self.plan(adopt={"github-create-pr"})
-                interrupted = [change.path for change in plan.changes].index(review) + 2
+                interrupted = [change.path for change in plan.changes].index(agent) + 2
                 real_write = install.write_state
                 handler = install.signal.getsignal(install.signal.SIGINT)
                 calls = 0
@@ -391,13 +394,14 @@ class InstallerTests(unittest.TestCase):
                     calls += 1
                     real_write(path, state)
                     if calls == interrupted:
-                        in_place.append((os.readlink(adopted), review.is_symlink()))
+                        in_place.append((os.readlink(adopted), review.is_symlink(), agent.is_file()))
                         raise error
 
                 with patch.object(install, "write_state", interrupt_after_write):
                     with self.assertRaisesRegex(install.InstallError, "changes rolled back"):
                         install.apply(plan)
-                self.assertEqual(in_place, [(str(self.root / "skills/github-create-pr"), True)])
+                self.assertEqual(in_place, [(str(self.root / "skills/github-create-pr"), True, True)])
+                self.assertFalse(agent.exists())
                 self.assertEqual(os.readlink(adopted), "before installation")
                 self.assertFalse(self.locations.receipt.exists())
                 self.assertFalse((self.home / ".claude/skills/orchestrate").is_symlink())

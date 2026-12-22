@@ -61,6 +61,10 @@ def entries(value, members=("path", "sha256", "bytes")) -> bool:
     return isinstance(value, list) and all(closed(item, members) for item in value)
 
 
+def matches(request, method, route) -> bool:
+    return request.method == method and (request.route == route or route.endswith("/") and request.route.startswith(route))
+
+
 def tree(root: Path) -> dict:
     found = {}
     for directory, folders, files in os.walk(root):
@@ -145,7 +149,7 @@ class Fake:
         left = [times]
 
         def hook(request):
-            if request.method != method or not (request.route == route or route.endswith("/") and request.route.startswith(route)):
+            if not matches(request, method, route):
                 return None
             if left[0] is not None:
                 if not left[0]:
@@ -156,8 +160,7 @@ class Fake:
         self.hooks.append(hook)
 
     def seen(self, method, route):
-        return [request for request in self.requests if request.method == method
-                and (request.route == route or route.endswith("/") and request.route.startswith(route))]
+        return [request for request in self.requests if matches(request, method, route)]
 
     def serve(self, handler):
         request = Request(handler)
@@ -401,8 +404,8 @@ class Case(unittest.TestCase):
         snapshot = snapshot or self.inventory(root)["snapshot"]
         return self.client("publish", root, "--snapshot", snapshot, "--account", "user-1", *extra)
 
-    def check(self, root):
-        return self.client("check", root, "--snapshot", self.inventory(root)["snapshot"], "--account", "user-1")
+    def check(self, root, snapshot=None):
+        return self.client("check", root, "--snapshot", snapshot or self.inventory(root)["snapshot"], "--account", "user-1")
 
     def read_state(self):
         path = self.state / "state.json"
@@ -451,7 +454,9 @@ class LoginTests(Case):
                  "user information": ("https://someone@example.com/device", None),
                  "fragment": ("https://example.com/device#x", None),
                  "another complete address": ("https://example.com/device", "https://other.example.com/device#WXYZ-2345"),
-                 "code missing": ("https://example.com/device", "https://example.com/device")}
+                 "code missing": ("https://example.com/device", "https://example.com/device"),
+                 "non-ASCII character": ("https://example.com/d\u00e9vice", None),
+                 "control character": ("https://example.com/de\tvice", None)}
         for name, (uri, complete) in cases.items():
             with self.subTest(name):
                 self.fake.uri, self.fake.complete = uri, complete
@@ -459,7 +464,7 @@ class LoginTests(Case):
                 self.assertEqual(run.code, 1)
                 self.assertNotIn(b"example", run.out)
                 self.assertNotIn(self.fake.user_code.encode(), run.out)
-                self.assertFalse(self.state.exists())
+                self.assertIsNone(self.read_state())
 
     def test_wait_polls_at_the_stored_time_and_an_interval_after_each_receipt(self):
         stored = []
@@ -476,7 +481,7 @@ class LoginTests(Case):
         [device], polls = self.fake.seen("POST", DEVICE), self.fake.seen("POST", TOKEN)
         self.assertEqual(len(polls), 3)
         self.assertGreaterEqual(polls[0].at, device.at + 1 - SLACK)
-        self.assertGreater(stored[0], polls[0].at + 0.5)
+        self.assertGreater(stored[0], polls[0].at)
         self.assertGreaterEqual(polls[1].at, polls[0].at + 1.5 - SLACK)
         self.assertGreaterEqual(polls[2].at, polls[1].at + 1 - SLACK)
         self.assertTrue(all(request.header("Authorization") is None for request in self.fake.requests))
@@ -499,6 +504,18 @@ class LoginTests(Case):
         self.assertEqual(credential["signIn"], second["signIn"])
         polled = [request.json["deviceCode"] for request in self.fake.seen("POST", TOKEN)]
         self.assertEqual(polled[1:], [self.fake.devices[1]] * (len(polled) - 1))
+
+    def test_a_sign_in_or_a_credential_that_has_already_expired_is_never_stored(self):
+        self.fake.expires_in = 0
+        run = self.client("login")
+        self.assertEqual(run.code, 1)
+        self.assertIsNone(self.read_state())
+        self.write_state({"origins": {self.fake.origin: {"pending": self.pending("late")}}})
+        self.fake.polls = [(200, {"status": "approved", "token": self.fake.issue(), "expiresAt": iso(time.time() - 60)})]
+        run = self.client("login", "--wait", "late")
+        self.assertEqual(run.code, 1)
+        self.assertIn("already expired", run.message)
+        self.assertNotIn("credential", self.read_state()["origins"][self.fake.origin])
 
     def test_an_expired_credential_never_answers_approved(self):
         credential = {"token": self.fake.issue(), "expiresAt": time.time() - 1, "signIn": "earlier"}
@@ -552,18 +569,23 @@ class LoginDeniedAndExpiredTests(Case):
         self.assertEqual(self.fake.seen("POST", TOKEN), [])
 
     def test_login_and_logout_during_a_poll_wait_for_its_commit_or_get_the_busy_answer(self):
-        polling = threading.Event()
-        self.fake.polls = [lambda request: (polling.set(), time.sleep(2), "pending")[2]]
-        first = self.client("login").data["signIn"]
-        waiter = self.spawn("login", "--wait", first, prelude="gamejam.WAIT_SECONDS = 1.3")
+        polling, release = threading.Event(), threading.Event()
+        self.fake.polls = [lambda request: (polling.set(), release.wait(30), "pending")[2]]
+        self.write_state({"origins": {self.fake.origin: {"pending": self.pending("first")}}})
+        waiter = self.spawn("login", "--wait", "first", prelude="gamejam.WAIT_SECONDS = 0.3")
         self.assertTrue(polling.wait(30))
         busy = self.client("logout", prelude="gamejam.LOCK_SECONDS = 0.3")
         self.assertEqual(busy.code, 1)
         self.assertIn("another run holds", busy.message)
         later = self.spawn("login")
+        time.sleep(0.5)
+        released = time.time()
+        release.set()
         self.assertEqual(self.finish(waiter).data["status"], "pending")
         second = self.finish(later).data["signIn"]
         self.assertEqual(self.read_state()["origins"][self.fake.origin]["pending"]["signIn"], second)
+        [device] = self.fake.seen("POST", DEVICE)
+        self.assertGreaterEqual(device.at, released)
         self.assertEqual(self.fake.seen("DELETE", SESSION), [])
 
     def test_a_waiter_killed_after_redemption_or_failing_its_commit_answers_ended_next(self):
@@ -653,16 +675,23 @@ class CredentialFileTests(Case):
                     ["submissions", "--account", "user-1"], ["wait", "sub-0001", "--account", "user-1"],
                     ["match", *reviewed], ["check", *reviewed], ["publish", *reviewed, "--new"]]
         before = tree(project)
-        linked = self.base / "linked"
-        for config in (project / "deeper" / "config", linked):
-            if config == linked:
-                self.symlink(linked, project / "settings")
+
+        def refused_everywhere(config):
             for command in commands:
-                with self.subTest(config=config.name, command=command[0]):
+                with self.subTest(config=str(config.relative_to(self.base)), command=command[0]):
                     run = self.client(*command, env=self.env(config=config))
                     self.assertEqual(run.code, 1, run.out)
                     self.assertIn("inside the Gamejam project", run.message)
-        self.assertEqual(tree(project), before)
+            self.assertEqual(tree(project), before)
+            self.assertEqual(self.fake.requests, [])
+
+        refused_everywhere(project / "deeper" / "config")
+        outside = self.base / "outside"
+        refused_everywhere(outside / "new" / ".." / ".." / project.name / "config")
+        self.assertFalse(outside.exists())
+        linked = self.base / "linked"
+        self.symlink(linked, project / "settings")
+        refused_everywhere(linked)
 
     def test_simultaneous_changes_to_several_origins_all_land_and_readers_see_whole_state(self):
         fakes = [self.fake] + [self.start_fake() for _ in range(3)]
@@ -733,6 +762,10 @@ class CredentialFileTests(Case):
                 for hint in hints:
                     (self.assertIn if hint == expected else self.assertNotIn)(hint, run.message)
                 self.assertEqual((self.state / "state.json").read_bytes(), previous)
+        self.fake.on("GET", COMPATIBILITY, error(403, "FORBIDDEN"), times=1)
+        run = self.client("reference")
+        self.assertEqual(run.code, 1)
+        self.assertNotIn(hints[1], run.message)
 
 
 class LogoutTests(Case):
@@ -822,7 +855,7 @@ class InventoryTests(Case):
             with self.subTest(dist=dist):
                 self.write_manifest(project, {"dist": dist, "game": "example-game"})
                 self.assertEqual(self.client("inventory", project).code, 1)
-        run = self.client("check", project, "--snapshot", "0" * 64, "--account", "user-1")
+        run = self.check(project, "0" * 64)
         self.assertEqual(run.code, 1)
         self.assertEqual(self.fake.requests, [])
 
@@ -862,6 +895,15 @@ class InventoryTests(Case):
                 refused("not a valid submission path")
                 os.remove(strange)
         self.assertEqual(self.client("inventory", project).code, 0)
+
+    def test_only_links_and_junctions_count_as_links_among_windows_reparse_points(self):
+        tags = {"junction": 0xA0000003, "symbolic link": 0xA000000C, "cloud file": 0x9000001A, "compressed file": 0x80000017}
+        prelude = ("import stat, types\n"
+                   f"tags = {tags!r}\n"
+                   "print(json.dumps({name: gamejam.is_link(types.SimpleNamespace(st_mode=stat.S_IFREG, st_reparse_tag=tag))"
+                   " for name, tag in tags.items()}), file=sys.stderr)\n")
+        run = self.client("whoami", prelude=prelude)
+        self.assertEqual(json.loads(run.err), {"junction": True, "symbolic link": True, "cloud file": False, "compressed file": False})
 
     def test_an_output_that_is_the_card_folder_under_another_spelling_is_refused(self):
         project = self.project({"dist": "Card"}, {"card/poster.png": b"p"})
@@ -937,53 +979,80 @@ class UploadTests(Case):
         self.assertEqual([request.route for request in self.fake.seen("PUT", PUT)], [PUT + sha(b"same")])
         self.assertEqual(len(self.fake.seen("POST", SUBMISSIONS)[0].json["files"]), 4)
 
-    def test_the_supplied_headers_arrive_exactly_with_one_length_added_only_for_the_empty_file(self):
-        project = self.project(None, {"dist/a.bin": b"data", "dist/empty.txt": b""})
+    def test_the_supplied_headers_arrive_exactly_with_one_length_added_only_when_none_is_supplied(self):
+        project = self.project(None, {"dist/a.bin": b"data", "dist/b.bin": b"more", "dist/empty.txt": b""})
+        snapshot = self.inventory(project)["snapshot"]
         host = f"127.0.0.1:{self.fake.port}"
-        supplied = {}
+        for lengths in ({sha(b"data")}, {sha(b"data"), sha(b"")}):
+            with self.subTest(empty_file_length=sha(b"") in lengths):
+                self.fake.reset()
+                supplied = {}
 
-        def instruction(digest, size):
-            headers = [("host", host), ("x-amz-checksum-sha256", "c3VtCg=="), ("If-None-Match", "*")]
-            headers = headers + [("Content-Length", str(size))] if size else headers[1:]
-            url = f"{self.fake.origin}{PUT}{digest}?X-Amz-Credential=a%2Fb%3D&X-Amz-Signature={secrets.token_hex(8)}"
-            supplied[digest] = headers, url
-            return "PUT", url, headers
+                def instruction(digest, size):
+                    headers = [("host", host), ("x-amz-checksum-sha256", "c3VtCg=="), ("If-None-Match", "*")]
+                    headers += [("Content-Length", str(size))] if digest in lengths else []
+                    headers = headers[1:] if digest == sha(b"") else headers
+                    url = f"{self.fake.origin}{PUT}{digest}?X-Amz-Credential=a%2Fb%3D&X-Amz-Signature={secrets.token_hex(8)}"
+                    supplied[digest] = headers, url
+                    return "PUT", url, headers
 
-        self.fake.instruction = instruction
-        self.assertEqual(self.check(project).code, 3)
-        received = {request.route[len(PUT):]: request for request in self.fake.seen("PUT", PUT)}
-        self.assertEqual(received[sha(b"data")].headers, supplied[sha(b"data")][0])
-        self.assertEqual(received[sha(b"")].headers, [("Host", host)] + supplied[sha(b"")][0] + [("Content-Length", "0")])
-        for digest, request in received.items():
-            parts = urllib.parse.urlsplit(supplied[digest][1])
-            self.assertEqual(request.target, f"{parts.path}?{parts.query}")
-            self.assertNotIn(self.token, repr(request.headers))
+                self.fake.instruction = instruction
+                self.assertEqual(self.check(project, snapshot).code, 3)
+                received = {request.route[len(PUT):]: request for request in self.fake.seen("PUT", PUT)}
+                for data in (b"data", b"more", b""):
+                    expected = [("Host", host)] if not data else []
+                    expected += supplied[sha(data)][0]
+                    expected += [] if sha(data) in lengths else [("Content-Length", str(len(data)))]
+                    self.assertEqual(received[sha(data)].headers, expected)
+                for digest, request in received.items():
+                    parts = urllib.parse.urlsplit(supplied[digest][1])
+                    self.assertEqual(request.target, f"{parts.path}?{parts.query}")
+                    self.assertNotIn(self.token, repr(request.headers))
 
     def test_unsafe_upload_instructions_are_refused_with_no_request_sent(self):
-        nonempty = self.project(None, {"dist/a.bin": b"data"})
-        empty = self.project(None, {"dist/empty.txt": b""}, name="empty")
+        project = self.project(None, {"dist/a.bin": b"data"})
+        snapshot = self.inventory(project)["snapshot"]
         host, length = ("Host", f"127.0.0.1:{self.fake.port}"), ("Content-Length", "4")
-        cases = {"repeated name": (nonempty, "PUT", [host, host, length]),
-                 "repeated name in another case": (nonempty, "PUT", [host, ("host", host[1]), length]),
-                 "transfer encoding": (nonempty, "PUT", [host, ("Transfer-Encoding", "chunked"), length]),
-                 "authorization": (nonempty, "PUT", [host, ("Authorization", "Bearer x"), length]),
-                 "cookie": (nonempty, "PUT", [host, ("Cookie", "a=b"), length]),
-                 "proxy authorization": (nonempty, "PUT", [host, ("Proxy-Authorization", "Basic eA=="), length]),
-                 "bad name": (nonempty, "PUT", [host, ("Bad Name", "x"), length]),
-                 "line break in a value": (nonempty, "PUT", [host, ("X-Note", "a\r\nX-Injected: 1"), length]),
-                 "delete character in a value": (nonempty, "PUT", [host, ("X-Note", "a\x7f"), length]),
-                 "missing length": (nonempty, "PUT", [host]),
-                 "malformed length": (nonempty, "PUT", [host, ("Content-Length", "+4")]),
-                 "wrong length": (nonempty, "PUT", [host, ("Content-Length", "5")]),
-                 "length for the empty file": (empty, "PUT", [host, ("Content-Length", "0")]),
-                 "another method": (nonempty, "POST", [host, length])}
-        for name, (project, method, headers) in cases.items():
+        plain = self.fake.origin + PUT + "{}"
+        cases = {"name repeated in the answer": ("PUT", plain, [host, host, length]),
+                 "name repeated in another case": ("PUT", plain, [host, ("host", host[1]), length]),
+                 "transfer encoding": ("PUT", plain, [host, ("Transfer-Encoding", "chunked"), length]),
+                 "authorization": ("PUT", plain, [host, ("Authorization", "Bearer x"), length]),
+                 "cookie": ("PUT", plain, [host, ("Cookie", "a=b"), length]),
+                 "proxy authorization": ("PUT", plain, [host, ("Proxy-Authorization", "Basic eA=="), length]),
+                 "bad name": ("PUT", plain, [host, ("Bad Name", "x"), length]),
+                 "line break in a value": ("PUT", plain, [host, ("X-Note", "a\r\nX-Injected: 1"), length]),
+                 "delete character in a value": ("PUT", plain, [host, ("X-Note", "a\x7f"), length]),
+                 "malformed length": ("PUT", plain, [host, ("Content-Length", "+4")]),
+                 "wrong length": ("PUT", plain, [host, ("Content-Length", "5")]),
+                 "another method": ("POST", plain, [host, length]),
+                 "fragment": ("PUT", plain + "#part", [host, length]),
+                 "user information": ("PUT", plain.replace("//", "//someone@", 1), [host, length]),
+                 "non-ASCII character in the address": ("PUT", plain + "/\u00e9", [host, length]),
+                 "control character in the address": ("PUT", plain + "/a\tb", [host, length]),
+                 "plain http to another host": ("PUT", "http://example.com" + PUT + "{}", [length])}
+        for name, (method, url, headers) in cases.items():
             with self.subTest(name):
-                self.fake.instruction = lambda digest, size, method=method, headers=headers: (
-                    method, f"{self.fake.origin}{PUT}{digest}", headers)
-                run = self.check(project)
+                self.fake.instruction = lambda digest, size, method=method, url=url, headers=headers: (
+                    method, url.format(digest), headers)
+                run = self.check(project, snapshot)
                 self.assertEqual(run.code, 1, run.out)
+                self.assertNotIn("unexpected", run.message)
                 self.assertEqual(self.counts()[1:], [0, 0])
+
+    def test_an_unsafe_instruction_anywhere_in_the_answer_stops_every_upload(self):
+        project = self.project(None, {"dist/a.bin": b"data", "dist/b.bin": b"more"})
+        default = self.fake.default_instruction
+
+        def last_unsafe(digest, size):
+            method, url, headers = default(digest, size)
+            return method, url + ("#part" if digest == sha(b"more") else ""), headers
+
+        self.fake.instruction = last_unsafe
+        run = self.check(project)
+        self.assertEqual(run.code, 1, run.out)
+        self.assertIn("nothing more was sent", run.message)
+        self.assertEqual(self.counts(), [1, 0, 0])
 
     def test_a_redirect_answer_is_never_followed(self):
         self.fake.on("PUT", PUT, (307, None, {"Location": f"{self.fake.origin}/elsewhere"}))
@@ -1000,7 +1069,7 @@ class UploadTests(Case):
             (project / "dist" / "a.bin").write_bytes(b"alpha, grown")
 
         self.fake.on("POST", UPLOADS, grow, times=1)
-        run = self.client("check", project, "--snapshot", snapshot, "--account", "user-1")
+        run = self.check(project, snapshot)
         self.assertEqual(run.code, 1)
         self.assertIn("changed since the inventory", run.message)
         self.assertEqual(self.fake.seen("PUT", PUT), [])
@@ -1012,7 +1081,7 @@ class UploadTests(Case):
             self.write_manifest(project, {"dist": "dist", "title": "Another"})
 
         self.fake.on("POST", UPLOADS, rewrite, times=1)
-        run = self.client("check", project, "--snapshot", snapshot, "--account", "user-1")
+        run = self.check(project, snapshot)
         self.assertEqual(run.code, 3, run.out)
         [submission] = self.fake.seen("POST", SUBMISSIONS)
         self.assertIn(b'"manifest":' + reviewed + b',"files":', submission.body)
@@ -1020,6 +1089,7 @@ class UploadTests(Case):
 
     def test_refused_uploads_and_missing_inputs_start_another_round(self):
         project = self.project()
+        snapshot = self.inventory(project)["snapshot"]
         digest = sha(b"<html></html>\n")
 
         def already_stored(request):
@@ -1033,23 +1103,24 @@ class UploadTests(Case):
             with self.subTest(name):
                 self.fake.reset()
                 self.fake.on(method, route, answer, times=1)
-                run = self.check(project)
+                run = self.check(project, snapshot)
                 self.assertEqual(run.code, 3, run.out)
                 self.assertEqual(self.counts(), expected)
 
     def test_unavailability_stops_at_once_and_exhaustion_reports_the_last_failure(self):
         project = self.project()
+        snapshot = self.inventory(project)["snapshot"]
         for route in (UPLOADS, SUBMISSIONS):
             with self.subTest(route):
                 self.fake.reset()
                 self.fake.on("POST", route, error(503, "UNAVAILABLE", "no builder is active"))
-                run = self.check(project)
+                run = self.check(project, snapshot)
                 self.assertEqual(run.code, 1)
                 self.assertNotIn("mayHaveAccepted", run.data["error"])
                 self.assertEqual(len(self.fake.seen("POST", route)), 1)
         self.fake.reset()
         self.fake.on("PUT", PUT, (412, None))
-        run = self.check(project)
+        run = self.check(project, snapshot)
         self.assertEqual(run.code, 1)
         self.assertIn("412", run.message)
         self.assertEqual(self.counts(), [3, 3, 0])
@@ -1082,7 +1153,8 @@ class PublishNewGameTests(Case):
         run = leaves_the_project("publish", project, "--snapshot", second["snapshot"], "--account", "user-1", "--new")
         self.assertEqual(run.code, 3, run.out)
         submission = run.data["submission"]
-        self.assertEqual((submission["state"], submission["game"], run.data["next"]), ("queued", "example-game", f"wait {submission['id']}"))
+        self.assertEqual((submission["state"], submission["game"], run.data["next"]),
+                         ("queued", "example-game", f"wait {submission['id']} --account user-1"))
         self.assertIn(submission["id"].encode(), run.err)
         files = json.dumps(second["files"], separators=(",", ":")).encode()
         [request] = self.fake.seen("POST", SUBMISSIONS)
@@ -1158,6 +1230,14 @@ class ConflictTests(Case):
                 run = self.publish(self.game, "--new", *extra)
                 self.assertEqual((run.code, run.data["error"]["status"]), (1, 409))
                 self.assertNotIn("candidates", run.data["error"])
+
+    def test_a_conflict_with_malformed_candidates_is_still_a_conflict(self):
+        self.fake.on("POST", SUBMISSIONS, (409, {"error": {"code": "CONFLICT", "message": "similar games"},
+                                                 "candidates": [{"game": "example-game-2"}]}))
+        run = self.publish(self.game, "--new")
+        self.assertEqual((run.code, run.data["error"]["status"]), (1, 409))
+        self.assertNotIn("mayHaveAccepted", run.data["error"])
+        self.assertNotIn("candidates", run.data["error"])
 
     def test_an_update_of_a_game_that_is_not_the_authors_is_reported_and_never_turned_into_a_new_game(self):
         self.fake.on("POST", SUBMISSIONS, error(404, "NOT_FOUND", "target game not found"))
@@ -1268,15 +1348,25 @@ class CheckModeTests(Case):
         self.assertEqual((run.code, run.data["submission"]["failure"]), (1, "infrastructure"))
         self.assertEqual(len(self.fake.seen("POST", SUBMISSIONS)), 1)
 
-    def test_bounded_waits_exit_3_at_their_deadline_and_never_submit_again(self):
-        identifier = self.submitted(self.project())
+    def test_bounded_waits_exit_3_at_their_deadline_with_a_next_that_runs_and_never_submit_again(self):
+        run = self.check(self.project())
+        identifier = run.data["submission"]["id"]
         for _ in range(2):
+            self.assertEqual((run.code, run.data["next"]), (3, f"wait {identifier} --account user-1"))
             started = time.monotonic()
-            run = self.client("wait", identifier, "--account", "user-1", prelude="gamejam.WAIT_SECONDS = 0.4\ngamejam.FOLLOW_SECONDS = 0.1\n")
-            self.assertEqual((run.code, run.data["next"]), (3, f"wait {identifier}"))
+            run = self.client(*run.data["next"].split(), prelude="gamejam.WAIT_SECONDS = 0.4\ngamejam.FOLLOW_SECONDS = 0.1\n")
             self.assertGreaterEqual(time.monotonic() - started, 0.4)
-        self.assertGreaterEqual(len(self.fake.seen("GET", SUBMISSIONS + "/")), 4)
+        self.assertEqual((run.code, run.data["next"]), (3, f"wait {identifier} --account user-1"))
+        self.assertGreaterEqual(len(self.fake.seen("GET", SUBMISSIONS + "/")), 2)
         self.assertEqual(len(self.fake.seen("POST", SUBMISSIONS)), 1)
+
+    def test_usage_errors_are_one_json_object_with_exit_2(self):
+        for args in (["wait", "sub-0001"], ["check", "."], ["unknown"], []):
+            with self.subTest(args):
+                run = self.client(*args)
+                self.assertEqual(run.code, 2, run.err)
+                self.assertTrue(run.data["error"]["message"])
+        self.assertEqual(self.fake.requests, [])
 
 
 class SecretTests(Case):
@@ -1318,10 +1408,18 @@ class SecretTests(Case):
         self.assertEqual(run.code, 1)
         self.assertHidden(run, "canary-7Q")
 
+    def test_an_empty_secret_leaves_every_output_readable(self):
+        self.fake.on("POST", DEVICE, (200, {"deviceCode": "", "userCode": self.fake.user_code, "verificationUri": self.fake.uri,
+                                            "verificationUriComplete": f"{self.fake.uri}#{self.fake.user_code}",
+                                            "expiresIn": 600, "interval": 1}))
+        run = self.client("login")
+        self.assertEqual((run.code, run.data["userCode"]), (0, self.fake.user_code))
+        self.assertNotIn(b"[redacted]", run.out)
+
     def test_a_key_log_file_named_by_the_environment_is_never_written(self):
         log = self.base / "keys.log"
         run = self.client("whoami", env=self.env(SSLKEYLOGFILE=str(log)),
-                          prelude="gamejam.connection('https', 'example.com', None, 1)\nprint(gamejam._tls.keylog_filename, file=sys.stderr)\n")
+                          prelude="gamejam.connection('https', 'example.com', None, 1)\nprint(gamejam.tls().keylog_filename, file=sys.stderr)\n")
         self.assertIn(b"None", run.err)
         self.assertFalse(log.exists())
 

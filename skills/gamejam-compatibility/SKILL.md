@@ -16,20 +16,23 @@ review from memory. The client and its commands are described in the
 1. **Reference.** Run `reference`. When it fails, say that the reference is
    unavailable and stop.
 2. **Review.**
-   - **With a build:** run `inventory "$PROJECT"`. Apply every rule's `Detect:`
-     to the built output and the sources.
-   - **Without one:** review the sources, and name the rules left unevaluated
-     because they need a build.
+   - **With a build and `gamejam.json`:** run `inventory "$PROJECT"`. Apply
+     every rule's `Detect:` to the built output and the sources.
+   - **Otherwise:** review what exists, and name the rules left unevaluated
+     because they need a build or the manifest.
 3. **Report by rule:** id, status, where, and the reference's `Fix:`. An
    `unsupported` finding blocks publishing.
-4. **Server check.** Offer it. It needs a build and a sign-in, and it uploads
-   the built files. Run it only on the author's word:
+4. **Server check.** Offer it. It needs `gamejam.json`, a build and a sign-in,
+   and it uploads the built files. Run it only on the author's word:
    1. Run `inventory`, if it has not been run on this build. Show the files.
+      Its `snapshot` is `S`.
    2. Run `whoami`. If it fails because nobody is signed in, sign in as the
       client reference describes. Then run `whoami` again, and show the account
       and origin. Its `userId` is `U`.
    3. Run `check "$PROJECT" --snapshot S --account U`, then
-      `wait <id> --account U` while it exits 3.
+      `wait <id> --account U` while it exits 3. If `check` was cut off, or is
+      refused with `429`, run `submissions --account U` and follow a `queued` or
+      `building` one with `wait`.
    4. Report the diagnostics as below.
 
 ## Diagnostics
@@ -40,9 +43,9 @@ review from memory. The client and its commands are described in the
   was submitted. Then read `file` at `line`, and apply that rule's `Detect:`
   when the fetched reference has the rule.
 - When the submission's builder revision differs from the fetched reference,
-  say so. The messages are the fixes of the builder that built it.
-- A last diagnostic with a null rule that counts the ones not shown is a
-  summary. Find the rest with your own review against the reference.
+  say so.
+- When the last diagnostic counts the ones not shown, find the rest with your
+  own review against the reference.
 - `failure: infrastructure` is a failure on Gamejam's side, not the author's.
   Say so; it may need an admin.
 

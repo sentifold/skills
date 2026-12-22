@@ -15,45 +15,59 @@ GAMEJAM="$SKILL_DIR/../../lib/gamejam.py"
 python3 -I -S "$GAMEJAM" whoami
 ```
 
+In PowerShell on Windows:
+
+```powershell
+$SkillDir = python -I -S -c "import os, sys; print(os.path.realpath(sys.argv[1]))" "C:\absolute\path\to\loaded\skill"
+$Gamejam = Join-Path $SkillDir "..\..\lib\gamejam.py"
+python -I -S $Gamejam whoami
+```
+
 **Interpreter.**
-- Always run it as `python3 -I -S`. The flags keep the project's Python
-  environment, `PYTHON*` variables and startup hooks out of the client.
-- `python3` is the author's installed interpreter, Python 3.11 or later. On
-  Windows it must be a real interpreter, not the Store alias.
+- Always run it with `-I -S`. The flags keep the project's Python environment,
+  `PYTHON*` variables and startup hooks out of the client.
+- The interpreter is the author's installed Python 3.11 or later: `python3`, or
+  `python` on Windows, where it must be a real interpreter, not the Store alias.
 
 **Environment.**
-- The client needs the network.
-- It keeps its sign-in under the user's home directory. A sandboxed runtime runs
-  it with the permission it asks for.
+- The client needs the network, and connects directly: it does not use a proxy.
+- It keeps its sign-in in a private state directory, described below. A
+  sandboxed runtime runs it with the permission it asks for.
 - Use one environment for a whole conversation. The API origin is
   `https://api.sentifold.ai`, or `GAMEJAM_API_URL` when the author points it
   elsewhere.
 
-**Timeouts.** Give every command a timeout above 90 seconds. `login --wait` and
-`wait` return within about 60 seconds, plus at most one lock wait and one request.
+**Timeouts.**
+- `login --wait` and `wait` return within about 90 seconds. Give them a timeout
+  of at least 120 seconds.
+- `check` and `publish` upload the build. Give them the longest timeout the
+  runtime allows. One cut off by its timeout may have submitted: run
+  `submissions` before submitting again.
 
 ## Output and exit codes
 
-Each command prints one JSON object on stdout. `reference` is the exception: it
-prints the document. Progress goes to stderr: a submission's id as soon as it is
-accepted, and upload counts.
+Each command prints one JSON object on stdout, usage errors included.
+`reference` is the exception: it prints the document. Progress goes to stderr: a
+submission's id as soon as it is accepted, and upload counts.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | done |
-| 1 | failed or refused; `error.message` says why |
+| 1 | failed or refused: `error.message` says why, or the result does (`login --wait` denied or ended, `wait` failed) |
 | 2 | usage |
 | 3 | not finished: run the command in `next` |
 
 Errors carry these fields when they apply:
-- `status` and `code`, the server's;
+- `status`, `code` and `field`, the server's;
 - `candidates`, on a conflict;
 - `account`, the signed-in account on a mismatch;
 - `snapshot`, the current one when the project changed;
-- `mayHaveAccepted`.
+- `mayHaveAccepted`;
+- `next`, the command to run first (`login`);
+- `path`, the file an operating-system error names.
 
-On a creator route, `401` means sign in again, and `403` means the account has
-no creator access. Upload failures say nothing about either.
+For a command that uses the sign-in, `401` means sign in again, and `403` means
+the account has no creator access. Upload failures say nothing about either.
 
 ## Commands
 
@@ -93,15 +107,14 @@ that a snapshot stands for before using it.
 manifest byte for byte.
 - Without `--new`, it updates that game.
 - With `--new`, it creates it.
-- `--allow-duplicate` goes only with `--new`, after the author's explicit
-  decision about the candidates of a conflict.
+- `--allow-duplicate` is accepted only with `--new`.
 
 An `unchanged` answer means that publication is already the game's highest
 release.
 
 **A lost answer.** If the answer is lost after the request was sent, the error
-says `mayHaveAccepted`. Run `submissions` and ask the author before publishing
-again: a second update can make a second release.
+says `mayHaveAccepted`: the submission may exist, and a second update can make a
+second release.
 
 ### Diagnostics
 
@@ -119,26 +132,28 @@ Run `login`, then show the person `userCode` together with
 Then run `login --wait <signIn>` while it exits 3.
 
 - Never ask for a password, and never read or copy the client's state file.
+- `denied` means the person refused: report it.
 - `ended` means the code can no longer be approved: it expired, a later sign-in
   replaced it, or the person signed out. Ask before starting again, because
   another run may be signing in.
-- The sign-in lasts 30 days. `logout` ends it locally first, then on the server;
-  `revoked` says whether the server confirmed.
+- `logout` ends the sign-in locally first, then on the server; `revoked` says
+  whether the server confirmed.
 
 ## What the client defends, and what it does not
 
 **What it refuses to read or send:**
 - an output directory (`dist`) that leaves the project, reaches the `card/`
   folder or aliases it;
-- links and anything that is not a regular file or a directory;
+- links, junctions included, and anything that is not a regular file or a
+  directory;
 - a project that changed since the reviewed snapshot.
 
 **Card art.** It reads only the art the manifest names under `card/`. Art named
 elsewhere is not read: the builder judges it.
 
-**Its sign-in.** It keeps the sign-in in a private state directory under the
-user's home:
-- `$XDG_CONFIG_HOME/gamejam` or `~/.config/gamejam`;
+**Its sign-in.** It keeps the sign-in in a private state directory:
+- `$XDG_CONFIG_HOME/gamejam` when `XDG_CONFIG_HOME` is an absolute path, else
+  `~/.config/gamejam`;
 - `%LOCALAPPDATA%\gamejam` on Windows.
 
 The rules for that directory:
