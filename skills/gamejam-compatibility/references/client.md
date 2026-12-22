@@ -15,10 +15,11 @@ GAMEJAM="$SKILL_DIR/../../lib/gamejam.py"
 python3 -I -S "$GAMEJAM" whoami
 ```
 
-In PowerShell on Windows:
+In PowerShell on Windows, the path comes back as JSON, so no console code page
+can alter it:
 
 ```powershell
-$SkillDir = python -I -S -c "import os, sys; print(os.path.realpath(sys.argv[1]))" "C:\absolute\path\to\loaded\skill"
+$SkillDir = python -I -S -c "import json, os, sys; print(json.dumps(os.path.realpath(sys.argv[1])))" "C:\absolute\path\to\loaded\skill" | ConvertFrom-Json
 $Gamejam = Join-Path $SkillDir "..\..\lib\gamejam.py"
 python -I -S $Gamejam whoami
 ```
@@ -120,6 +121,8 @@ second release.
 
 A failed submission lists up to 50 diagnostics:
 - `rule` (or null), `severity`, `message`, `file` (or null) and `line` (or null);
+- `file` is the file to change, or the one that refers to something the
+  submission does not hold;
 - `message` is the rule's fix from the reference of the builder that built the
   submission, never text from the build;
 - when there are more than 50, the last one has a null rule and says how many are

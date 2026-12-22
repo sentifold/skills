@@ -541,12 +541,23 @@ class LoginDeniedAndExpiredTests(Case):
                 self.assertNotIn(self.fake.origin, origins)
                 self.assertIn("pending", origins[other])
 
-    def test_a_local_expiry_answers_ended_before_any_poll(self):
+    def test_a_local_expiry_answers_ended_before_any_poll_and_writes_nothing(self):
         self.write_state({"origins": {self.fake.origin: {"pending": self.pending("lapsed", time.time() - 1)}}})
+        before = (self.state / "state.json").read_bytes()
         run = self.client("login", "--wait", "lapsed")
         self.assertEqual((run.code, run.data["status"]), (1, "ended"))
         self.assertEqual(self.fake.requests, [])
-        self.assertEqual(self.read_state(), {"origins": {}})
+        self.assertEqual((self.state / "state.json").read_bytes(), before)
+
+    def test_a_clock_stepping_back_after_the_read_never_loses_what_the_wait_decided(self):
+        self.write_state({"origins": {self.fake.origin: {"pending": self.pending("stepped", time.time() - 2)}}})
+        self.fake.polls = ["approved"]
+        prelude = ("import time\n"
+                   "real, calls = time.time, []\n"
+                   "time.time = lambda: (calls.append(1), real() - (5 if len(calls) > 1 else 0))[1]\n")
+        run = self.client("login", "--wait", "stepped", prelude=prelude)
+        self.assertEqual((run.code, run.data.get("status")), (1, "ended"), run.out)
+        self.assertEqual(self.fake.seen("POST", TOKEN), [])
 
     def test_two_waiters_make_one_poll_and_both_are_approved(self):
         self.fake.polls = [lambda request: (time.sleep(0.5), "approved")[1]]
@@ -1040,6 +1051,21 @@ class UploadTests(Case):
                 self.assertNotIn("unexpected", run.message)
                 self.assertEqual(self.counts()[1:], [0, 0])
 
+    def test_an_upload_writes_its_file_in_blocks_so_the_socket_timeout_bounds_a_block(self):
+        content = os.urandom(1 << 20)
+        project = self.project(None, {"dist/big.bin": content})
+        prelude = ("import socket\n"
+                   "whole = socket.socket.sendall\n"
+                   "def sendall(self, data, *rest):\n"
+                   f"    if len(data) >= {len(content)}:\n"
+                   "        raise AssertionError('one write carried the whole file')\n"
+                   "    return whole(self, data, *rest)\n"
+                   "socket.socket.sendall = sendall\n")
+        run = self.client("check", project, "--snapshot", self.inventory(project)["snapshot"], "--account", "user-1",
+                          prelude=prelude)
+        self.assertEqual(run.code, 3, run.out)
+        self.assertEqual(self.fake.seen("PUT", PUT)[0].body, content)
+
     def test_an_unsafe_instruction_anywhere_in_the_answer_stops_every_upload(self):
         project = self.project(None, {"dist/a.bin": b"data", "dist/b.bin": b"more"})
         default = self.fake.default_instruction
@@ -1334,8 +1360,8 @@ class CheckModeTests(Case):
         diagnostics = [{"rule": "card.art-missing", "severity": "error", "message": "Fix: add the named art.",
                         "file": "gamejam.json", "line": index + 1} for index in range(47)]
         diagnostics += [{"rule": None, "severity": "error", "message": "Fix: see the reference.", "file": None, "line": None},
-                        {"rule": "host.storage", "severity": "warning", "message": "Fix: use host storage.", "file": "dist/index.html"},
-                        {"rule": None, "severity": "info", "message": "12 more diagnostics are not shown.", "file": None, "line": None}]
+                        {"rule": "host.storage", "severity": "error", "message": "Fix: use host storage.", "file": "dist/index.html"},
+                        {"rule": None, "severity": "error", "message": "12 more diagnostics are not shown.", "file": None, "line": None}]
         self.fake.finish(identifier, "failed", failure="rejected", diagnostics=diagnostics)
         run = self.client("wait", identifier, "--account", "user-1")
         self.assertEqual(run.code, 1)

@@ -30,9 +30,12 @@ review from memory. The client and its commands are described in the
       client reference describes. Then run `whoami` again, and show the account
       and origin. Its `userId` is `U`.
    3. Run `check "$PROJECT" --snapshot S --account U`, then
-      `wait <id> --account U` while it exits 3. If `check` was cut off, or is
-      refused with `429`, run `submissions --account U` and follow a `queued` or
-      `building` one with `wait`.
+      `wait <id> --account U` while it exits 3.
+      - **`check` cut off by its timeout:** it may have submitted. Show
+        `submissions --account U`, and follow with `wait` only the submission
+        the author recognizes as this check.
+      - **Refused with `429`:** report the limit its message names. Another
+        submission in progress is not this check.
    4. Report the diagnostics as below.
 
 ## Diagnostics
@@ -40,8 +43,10 @@ review from memory. The client and its commands are described in the
 - Report every diagnostic by rule id, severity, `file` and `line`, with its
   `message` as the fix. Never expect the offending value in `message`.
 - Inspect the local files only when `inventory` still gives the snapshot that
-  was submitted. Then read `file` at `line`, and apply that rule's `Detect:`
-  when the fetched reference has the rule.
+  was submitted, and apply a rule's `Detect:` only when the fetched reference
+  has the rule.
+  - Read `file` at `line`, and apply the rule's `Detect:` there.
+  - When `file` or `line` is null, locate the fault with the rule's `Detect:`.
 - When the submission's builder revision differs from the fetched reference,
   say so.
 - When the last diagnostic counts the ones not shown, find the rest with your

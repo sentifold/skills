@@ -12,6 +12,7 @@ import errno
 import functools
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -465,25 +466,25 @@ class Store:
             os.close(self.lock)
 
     def read(self) -> dict:
-        # A write prunes what had expired at this read, so whatever a caller kept after reading is written.
-        self.moment = time.time()
+        """The state without what has expired, so a write stores exactly what its caller holds."""
         path = os.path.join(self.directory, "state.json")
         try:
             fd = open_state_file(path, os.O_RDONLY)
         except FileNotFoundError:
             return {"origins": {}}
         with os.fdopen(fd, "rb") as handle:
-            return parse_state(handle.read(), path)
+            data = parse_state(handle.read(), path)
+        moment = time.time()
+        for entry in data["origins"].values():
+            for name in ("credential", "pending"):
+                if name in entry and entry[name]["expiresAt"] <= moment:
+                    del entry[name]
+        return data
 
     def write(self, data: dict) -> None:
         origins = data["origins"]
-        for key in list(origins):
-            entry = origins[key]
-            for name in ("credential", "pending"):
-                if name in entry and entry[name]["expiresAt"] <= self.moment:
-                    del entry[name]
-            if not entry:
-                del origins[key]
+        for key in [key for key, entry in origins.items() if not entry]:
+            del origins[key]
         temporary = os.path.join(self.directory, "state.json.tmp")
         try:
             info = os.lstat(temporary)
@@ -953,8 +954,8 @@ def put(upload: Upload) -> None:
         if upload.add_length:
             conn.putheader("Content-Length", str(entry.size))
         conn.endheaders()
-        if data:
-            conn.send(data)
+        # http.client writes a reader in blocks, so the socket timeout bounds a block, not the whole file.
+        conn.send(io.BytesIO(data))
         response = conn.getresponse()
         response.read(1 << 16)
     except (OSError, http.client.HTTPException) as error:
