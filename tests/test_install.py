@@ -64,6 +64,11 @@ class InstallerTests(unittest.TestCase):
         path.symlink_to(target)
         return path
 
+    def write_order(self, adopt=("github-create-pr",)):
+        """Destinations in the order apply writes them, after its journal and before its receipt."""
+        plan = self.plan(adopt=set(adopt))
+        return [change.path for change in plan.changes if change.path != self.locations.receipt]
+
     def assert_no_install(self):
         self.assertFalse(self.locations.receipt.exists())
         self.assertFalse((self.home / ".agents/skills/github-create-pr").exists())
@@ -323,20 +328,26 @@ class InstallerTests(unittest.TestCase):
 
     def test_partial_failure_restores_adopted_links_and_new_files(self):
         adopted = self.fixture_link(".agents/skills/github-create-pr", "before installation")
+        review = self.home / ".agents/skills/review-agent"
         plan = self.plan(adopt={"github-create-pr"})
+        # The journal is write 1, so the change at index i is write i + 2; fail on the next one.
+        failing = [change.path for change in plan.changes].index(review) + 3
         real_write = install.write_state
         calls = 0
+        in_place = []
 
         def fail_once(path, state):
             nonlocal calls
             calls += 1
-            if calls == 6:
+            if calls == failing:
+                in_place.append((os.readlink(adopted), review.is_symlink()))
                 raise OSError("simulated full disk")
             real_write(path, state)
 
         with patch.object(install, "write_state", fail_once):
             with self.assertRaisesRegex(install.InstallError, "changes rolled back"):
                 install.apply(plan)
+        self.assertEqual(in_place, [(str(self.root / "skills/github-create-pr"), True)])
         self.assertEqual(os.readlink(adopted), "before installation")
         self.assertFalse(self.locations.receipt.exists())
         self.assertFalse((self.home / ".claude/skills/orchestrate").is_symlink())
@@ -367,21 +378,26 @@ class InstallerTests(unittest.TestCase):
         for error in (KeyboardInterrupt(), SystemExit(2)):
             with self.subTest(error=type(error).__name__):
                 adopted = self.fixture_link(".agents/skills/github-create-pr", "before installation")
+                review = self.home / ".agents/skills/review-agent"
                 plan = self.plan(adopt={"github-create-pr"})
+                interrupted = [change.path for change in plan.changes].index(review) + 2
                 real_write = install.write_state
                 handler = install.signal.getsignal(install.signal.SIGINT)
                 calls = 0
+                in_place = []
 
                 def interrupt_after_write(path, state):
                     nonlocal calls
                     calls += 1
                     real_write(path, state)
-                    if calls == 6:
+                    if calls == interrupted:
+                        in_place.append((os.readlink(adopted), review.is_symlink()))
                         raise error
 
                 with patch.object(install, "write_state", interrupt_after_write):
                     with self.assertRaisesRegex(install.InstallError, "changes rolled back"):
                         install.apply(plan)
+                self.assertEqual(in_place, [(str(self.root / "skills/github-create-pr"), True)])
                 self.assertEqual(os.readlink(adopted), "before installation")
                 self.assertFalse(self.locations.receipt.exists())
                 self.assertFalse((self.home / ".claude/skills/orchestrate").is_symlink())
@@ -420,7 +436,8 @@ class InstallerTests(unittest.TestCase):
 
     def test_required_provider_library_and_review_resources_are_checked_before_changes(self):
         for resource in ("lib/provider_runtime.py", "skills/review-agent/scripts/resolve_scope.py",
-                         "skills/claude/scripts/claude-ephemeral.sh"):
+                         "skills/claude/scripts/claude-ephemeral.sh", "lib/gamejam.py",
+                         "skills/gamejam-compatibility/references/client.md"):
             with self.subTest(resource=resource):
                 path = self.root / resource
                 contents = path.read_bytes()
@@ -469,8 +486,9 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(install.main(["plan", "--home", str(self.home), "--adopt", "github-create-pr", "--adopt", "review-agent"]), 0)
         text = output.getvalue()
         self.assertIn(f"Source: {self.root} (Git {revision})", text)
-        self.assertIn("Packages: claude: antigravity, codex, cross-review, delegate, github-create-pr, orchestrate, "
-                      "review-agent; codex: claude, github-create-pr, review-agent", text)
+        self.assertIn("Packages: claude: antigravity, codex, cross-review, delegate, gamejam-compatibility, "
+                      "gamejam-publish, github-create-pr, orchestrate, review-agent; "
+                      "codex: claude, gamejam-compatibility, gamejam-publish, github-create-pr, review-agent", text)
         self.assertIn(f"install/update: {self.home / '.claude/skills/orchestrate'} -> {self.root / 'skills/orchestrate'}\n", text)
         self.assertIn(f"adopt symlink: {self.home / '.agents/skills/github-create-pr'} -> {self.root / 'skills/github-create-pr'} (was -> old github-create-pr)\n", text)
         self.assertIn(f"remove legacy duplicate: {self.home / '.codex/skills/review-agent'} (was -> old legacy review)\n", text)
@@ -667,7 +685,8 @@ class InstallerTests(unittest.TestCase):
             self.assertIn("CLI missing from PATH", output.getvalue())
             self.assertIn("config.toml not found", output.getvalue())
             self.assertIn("Verified: installed links and rendered agents match this checkout.", output.getvalue())
-            self.assertIn("codex: packages claude, github-create-pr, review-agent; agents review-orchestrator; "
+            self.assertIn("codex: packages claude, gamejam-compatibility, gamejam-publish, github-create-pr, "
+                          "review-agent; agents review-orchestrator; "
                           "no legacy duplicates in the old Codex skill roots", output.getvalue())
 
     def test_doctor_reads_codex_multi_agent_configuration(self):
@@ -694,6 +713,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(config.read_text(), cases[-1][0])
 
     def crash_apply(self, writes_before_crash, after_last_write=False, adopt=("github-create-pr",)):
+        order = self.write_order(adopt)
         driver = f"""
 import os, sys
 from pathlib import Path
@@ -718,13 +738,18 @@ install.apply(install.prepare(Path({str(self.root)!r}), locations, {{"codex", "c
         result = subprocess.run([sys.executable, "-c", driver], capture_output=True, text=True)
         self.assertEqual(result.returncode, 137, result.stderr)
         journal = json.loads(self.locations.journal.read_text())
-        self.assertEqual(len(journal["changes"]), 12)
+        self.assertEqual(len(journal["changes"]), len(order))
         self.assertNotIn(str(self.locations.receipt), {change["path"] for change in journal["changes"]})
         return journal
 
     def test_hard_crash_leaves_a_journal_and_the_next_plan_recovers_written_changes(self):
         adopted = self.fixture_link(".agents/skills/github-create-pr", "before installation")
-        journal = self.crash_apply(writes_before_crash=4)
+        order = self.write_order()
+        agent = self.locations.claude / "agents/review-orchestrator.md"
+        written = order.index(agent) + 1
+        self.assertLess(order.index(adopted), written)
+        self.assertGreaterEqual(order.index(self.locations.claude / "skills/codex"), written)
+        journal = self.crash_apply(writes_before_crash=written)
         self.assertEqual(adopted.resolve(), self.root / "skills/github-create-pr")
         self.assertTrue((self.locations.claude / "agents/review-orchestrator.md").is_file())
         self.assertFalse((self.locations.claude / "skills/codex").exists())
@@ -733,7 +758,7 @@ install.apply(install.prepare(Path({str(self.root)!r}), locations, {{"codex", "c
         self.assertEqual(journal["entries"][str(adopted)]["restore"], "before installation")
         plan = self.plan()
         self.assertEqual(plan.recovered_pid, journal["pid"])
-        self.assertIn("4 of 12 journaled changes had been written and are owned again", plan.notes[0])
+        self.assertIn(f"{written} of {len(order)} journaled changes had been written and are owned again", plan.notes[0])
         self.assertNotIn(adopted, {change.path for change in plan.changes})
         self.assertNotIn(self.locations.claude / "agents/review-orchestrator.md", {change.path for change in plan.changes})
         self.assertIn(self.locations.claude / "skills/codex", {change.path for change in plan.changes})
@@ -742,14 +767,15 @@ install.apply(install.prepare(Path({str(self.root)!r}), locations, {{"codex", "c
         self.assertEqual(self.plan().changes, [])
         receipt = json.loads(self.locations.receipt.read_text())
         self.assertEqual(receipt["entries"][str(adopted)]["restore"], "before installation")
-        self.assertEqual(len(receipt["entries"]), 12)
+        self.assertEqual(len(receipt["entries"]), len(order))
         self.perform(uninstall=True)
         self.assertEqual(os.readlink(adopted), "before installation")
         self.assertFalse((self.locations.claude / "agents/review-orchestrator.md").exists())
 
     def test_uninstall_after_a_hard_crash_restores_the_adopted_link_and_removes_written_files(self):
         adopted = self.fixture_link(".agents/skills/github-create-pr", "before installation")
-        self.crash_apply(writes_before_crash=5)
+        order = self.write_order()
+        self.crash_apply(writes_before_crash=order.index(self.locations.claude / "agents/review-orchestrator.md") + 1)
         plan = self.plan(uninstall=True)
         self.assertIsNotNone(plan.recovered_pid)
         install.apply(plan)
@@ -760,16 +786,17 @@ install.apply(install.prepare(Path({str(self.root)!r}), locations, {{"codex", "c
         self.assertFalse(self.locations.lock.exists())
 
     def test_crash_before_any_write_and_after_the_receipt_both_recover_cleanly(self):
+        total = len(self.write_order())
         self.crash_apply(writes_before_crash=0)
         self.assertFalse((self.home / ".agents/skills/github-create-pr").exists())
         plan = self.plan()
-        self.assertIn("0 of 12 journaled changes", plan.notes[0])
-        self.assertEqual(len(plan.changes), 13)
+        self.assertIn(f"0 of {total} journaled changes", plan.notes[0])
+        self.assertEqual(len(plan.changes), total + 1)
         install.apply(plan)
         self.assertFalse(self.locations.lock.exists())
         self.assertEqual(self.plan().changes, [])
         shutil.rmtree(self.home)
-        self.crash_apply(writes_before_crash=13, after_last_write=True)
+        self.crash_apply(writes_before_crash=total + 1, after_last_write=True)
         self.assertTrue(self.locations.receipt.exists())
         plan = self.plan()
         self.assertEqual(plan.changes, [])
@@ -782,8 +809,8 @@ install.apply(install.prepare(Path({str(self.root)!r}), locations, {{"codex", "c
         self.assertEqual(self.plan().changes, [])
 
     def test_destination_changed_after_a_crash_is_reported_not_owned(self):
-        self.crash_apply(writes_before_crash=5)
         link = self.home / ".agents/skills/review-agent"
+        self.crash_apply(writes_before_crash=self.write_order().index(link) + 1)
         link.unlink()
         link.symlink_to("edited after crash")
         with self.assertRaisesRegex(install.InstallError, f"Destination changed after an interrupted install; restore its journaled state before proceeding: {re.escape(str(link))}"):

@@ -17,7 +17,8 @@ import install
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = ROOT / "skills/review-agent/scripts/resolve_scope.py"
-WORKFLOWS = ("orchestrate", "delegate", "review-agent", "github-create-pr")
+WORKFLOWS = ("orchestrate", "delegate", "review-agent", "github-create-pr",
+             "gamejam-compatibility", "gamejam-publish")
 PROFILE_TEMPLATE = ROOT / "templates/project-workflow.md"
 OTHER_ORG_REPOSITORY = re.compile(r"sentifold/(?!skills(?![\w-]))")
 PROFILE_SECTIONS = (

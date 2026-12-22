@@ -1,0 +1,6 @@
+interface:
+  display_name: "Gamejam publish"
+  short_description: "Publish a game, or a new version of one, to Gamejam."
+  default_prompt: "Use $gamejam-publish to check this game for Gamejam, sign me in, confirm which game it is, and publish it."
+policy:
+  allow_implicit_invocation: true
