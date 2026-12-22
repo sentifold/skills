@@ -86,3 +86,26 @@ checkout.
 For a first project, record: participant, project, runtime and CLI version, skills
 commit, check commands, a link to the real task/PR, the second-provider result,
 and update/rollback. An empty item means an unverified part, not a PASS.
+
+## Game authors
+
+The Gamejam skills check a game against the platform's compatibility reference
+and publish it. They need Python 3.11+ and nothing else from this list: what
+`doctor` reports about git, gh, the Codex and Claude CLIs and Codex
+`multi_agent` concerns the other skills.
+
+1. **Install.** A fresh installation for an author:
+   `python3 install.py plan --package gamejam-publish`, then `apply` and
+   `doctor` with the same arguments. That also installs
+   `gamejam-compatibility`. An installation made with the default selection
+   picks both packages up on its next `apply`. One made with `--package` must
+   name `gamejam-publish` together with the packages it already selects,
+   because the selection is the desired state; run `plan` first and read it.
+2. **Use.** In a new session in the game's directory, ask to check the game for
+   Gamejam or to publish it. The agent signs the author in through the browser
+   with a code. No password passes through the agent.
+3. **Where things live.** The client is `lib/gamejam.py` in this checkout. It
+   keeps the sign-in in `$XDG_CONFIG_HOME/gamejam` when that is an absolute
+   path, else `~/.config/gamejam` (`%LOCALAPPDATA%\gamejam` on Windows), never
+   inside a project. Uninstalling leaves the sign-in: ask the agent to sign out
+   first.

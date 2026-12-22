@@ -1,0 +1,6 @@
+interface:
+  display_name: "Gamejam compatibility"
+  short_description: "Check a game project against the Gamejam compatibility reference."
+  default_prompt: "Use $gamejam-compatibility to check this game project against the Gamejam compatibility reference and report each rule's status."
+policy:
+  allow_implicit_invocation: true

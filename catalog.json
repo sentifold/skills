@@ -74,6 +74,38 @@
       ]
     },
     {
+      "name": "gamejam-compatibility",
+      "runtimes": [
+        "codex",
+        "claude"
+      ],
+      "requires": {},
+      "required_files": [
+        "lib/gamejam.py",
+        "skills/gamejam-compatibility/agents/openai.yaml",
+        "skills/gamejam-compatibility/references/client.md"
+      ]
+    },
+    {
+      "name": "gamejam-publish",
+      "runtimes": [
+        "codex",
+        "claude"
+      ],
+      "requires": {
+        "codex": [
+          "gamejam-compatibility"
+        ],
+        "claude": [
+          "gamejam-compatibility"
+        ]
+      },
+      "required_files": [
+        "lib/gamejam.py",
+        "skills/gamejam-publish/agents/openai.yaml"
+      ]
+    },
+    {
       "name": "claude",
       "runtimes": [
         "codex"

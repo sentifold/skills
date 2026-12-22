@@ -11,6 +11,8 @@ and optional `.agents/project-workflow.md`.
 | `delegate` | Claude Code | Explicit workflow invocation; one medium task as one PR, in two layers: the session specs and reviews, the counterpart engine (Codex or Antigravity) writes |
 | `review-agent` | Claude Code, Codex | Explicit layered review, or the named final gate of `orchestrate` or `delegate` |
 | `github-create-pr` | Claude Code, Codex | Create/update a PR when requested |
+| `gamejam-compatibility` | Claude Code, Codex | Check a game against the Gamejam compatibility reference when asked; a server check of its build on the author's word |
+| `gamejam-publish` | Claude Code, Codex | Publish a game, or a new version of one, to Gamejam when asked; requires `gamejam-compatibility` |
 | `codex` | Claude Code | Explicit second-provider task or authorized workflow leg |
 | `antigravity` | Claude Code | The same through Google's Antigravity CLI (`agy`), when asked for or when the project profile names it as the counterpart or a review engine |
 | `cross-review` | Claude Code | One read-only review by the other engine, Codex, Antigravity or both with one merged report, when asked for one; engine, model and effort come from the invocation or the project profile, else it asks |
