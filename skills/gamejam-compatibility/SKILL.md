@@ -31,9 +31,9 @@ review from memory. The client and its commands are described in the
       and origin. Its `userId` is `U`.
    3. Run `check "$PROJECT" --snapshot S --account U`, then
       `wait <id> --account U` while it exits 3.
-      - **`check` cut off by its timeout:** it may have submitted. Show
-        `submissions --account U`, and follow with `wait` only the submission
-        the author recognizes as this check.
+      - **`mayHaveAccepted`, or `check` cut off by its timeout:** it may have
+        submitted. Show `submissions --account U`, and follow with `wait` only
+        the submission the author recognizes as this check.
       - **Refused with `429`:** report the limit its message names. Another
         submission in progress is not this check.
    4. Report the diagnostics as below.

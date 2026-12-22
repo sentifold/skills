@@ -39,6 +39,14 @@ DRIVER = ("import json, sys\n"
           "exec(sys.argv[2])\n"
           "sys.exit(gamejam.main(sys.argv[3:]))\n")
 FULL_DISK = "import os\ndef full(*args):\n    raise OSError(28, 'No space left on device')\nos.replace = full\n"
+BLOCK = 16 << 10
+BLOCK_WRITES = ("import socket\n"
+                "whole = socket.socket.sendall\n"
+                "def sendall(self, data, *rest):\n"
+                f"    if len(data) > {BLOCK}:\n"
+                "        raise AssertionError('one write carried a whole body')\n"
+                "    return whole(self, data, *rest)\n"
+                "socket.socket.sendall = sendall\n")
 
 
 def iso(moment: float) -> str:
@@ -549,15 +557,16 @@ class LoginDeniedAndExpiredTests(Case):
         self.assertEqual(self.fake.requests, [])
         self.assertEqual((self.state / "state.json").read_bytes(), before)
 
-    def test_a_clock_stepping_back_after_the_read_never_loses_what_the_wait_decided(self):
-        self.write_state({"origins": {self.fake.origin: {"pending": self.pending("stepped", time.time() - 2)}}})
+    def test_a_clock_step_after_the_read_changes_nothing_the_wait_decided_or_stores(self):
+        self.write_state({"origins": {self.fake.origin: {"pending": self.pending("stepped")}}})
         self.fake.polls = ["approved"]
         prelude = ("import time\n"
                    "real, calls = time.time, []\n"
-                   "time.time = lambda: (calls.append(1), real() - (5 if len(calls) > 1 else 0))[1]\n")
+                   "time.time = lambda: (calls.append(1), real() + (3600 if len(calls) > 1 else 0))[1]\n")
         run = self.client("login", "--wait", "stepped", prelude=prelude)
-        self.assertEqual((run.code, run.data.get("status")), (1, "ended"), run.out)
-        self.assertEqual(self.fake.seen("POST", TOKEN), [])
+        self.assertEqual((run.code, run.data.get("status")), (0, "approved"), run.out)
+        self.assertEqual(len(self.fake.seen("POST", TOKEN)), 1)
+        self.assertEqual(self.read_state()["origins"][self.fake.origin]["credential"]["signIn"], "stepped")
 
     def test_two_waiters_make_one_poll_and_both_are_approved(self):
         self.fake.polls = [lambda request: (time.sleep(0.5), "approved")[1]]
@@ -792,6 +801,16 @@ class LogoutTests(Case):
         [revocation] = self.fake.seen("DELETE", SESSION)
         self.assertEqual(revocation.header("Authorization"), f"Bearer {token}")
         self.assertNotIn(token.encode(), run.out + run.err)
+
+    def test_logout_revokes_a_credential_that_the_local_clock_holds_expired(self):
+        token = self.fake.issue()
+        credential = {"token": token, "expiresAt": time.time() - 60, "signIn": "fixture"}
+        self.write_state({"origins": {self.fake.origin: {"credential": credential}}})
+        run = self.client("logout")
+        self.assertEqual(run.data, {"signedOut": True, "revoked": True, "origin": self.fake.origin})
+        [revocation] = self.fake.seen("DELETE", SESSION)
+        self.assertEqual(revocation.header("Authorization"), f"Bearer {token}")
+        self.assertEqual(self.read_state(), {"origins": {}})
 
     def test_confirmed_unconfirmed_and_absent_revocations_are_reported_apart(self):
         self.sign_in()
@@ -1054,17 +1073,20 @@ class UploadTests(Case):
     def test_an_upload_writes_its_file_in_blocks_so_the_socket_timeout_bounds_a_block(self):
         content = os.urandom(1 << 20)
         project = self.project(None, {"dist/big.bin": content})
-        prelude = ("import socket\n"
-                   "whole = socket.socket.sendall\n"
-                   "def sendall(self, data, *rest):\n"
-                   f"    if len(data) >= {len(content)}:\n"
-                   "        raise AssertionError('one write carried the whole file')\n"
-                   "    return whole(self, data, *rest)\n"
-                   "socket.socket.sendall = sendall\n")
         run = self.client("check", project, "--snapshot", self.inventory(project)["snapshot"], "--account", "user-1",
-                          prelude=prelude)
+                          prelude=BLOCK_WRITES)
         self.assertEqual(run.code, 3, run.out)
         self.assertEqual(self.fake.seen("PUT", PUT)[0].body, content)
+
+    def test_an_api_request_writes_its_body_in_blocks_too(self):
+        files = {f"dist/{'chapter-one/' * 4}{index:03}.bin": str(index).encode() for index in range(256)}
+        project = self.project(None, files)
+        run = self.client("check", project, "--snapshot", self.inventory(project)["snapshot"], "--account", "user-1",
+                          prelude=BLOCK_WRITES)
+        self.assertEqual(run.code, 3, run.out)
+        for route in (UPLOADS, SUBMISSIONS):
+            [request] = self.fake.seen("POST", route)
+            self.assertGreater(len(request.body), BLOCK)
 
     def test_an_unsafe_instruction_anywhere_in_the_answer_stops_every_upload(self):
         project = self.project(None, {"dist/a.bin": b"data", "dist/b.bin": b"more"})

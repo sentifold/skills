@@ -38,6 +38,7 @@ DEVICE_CLIENT = {"name": "Gamejam skills", "version": "1"}
 LOCK_SECONDS = 20
 WAIT_SECONDS = 60
 FOLLOW_SECONDS = 5
+# Bodies go to http.client as readers, which it writes in blocks: the timeout then bounds a block, not a body.
 SOCKET_SECONDS = 30
 POLL_SOCKET_SECONDS = 10
 ROUNDS = 3
@@ -222,6 +223,7 @@ def api(method: str, route: str, payload: bytes | None = None, token: str | None
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
+        headers["Content-Length"] = str(len(payload))
     if token is not None:
         headers["Authorization"] = "Bearer " + token
     conn = connection(where.scheme, where.host, where.port, timeout)
@@ -229,7 +231,7 @@ def api(method: str, route: str, payload: bytes | None = None, token: str | None
     try:
         conn.connect()
         sent = True
-        conn.request(method, route, body=payload, headers=headers)
+        conn.request(method, route, body=None if payload is None else io.BytesIO(payload), headers=headers)
         response = conn.getresponse()
         data = response.read(ANSWER_LIMIT + 1)
     except (OSError, http.client.HTTPException) as error:
@@ -466,25 +468,25 @@ class Store:
             os.close(self.lock)
 
     def read(self) -> dict:
-        """The state without what has expired, so a write stores exactly what its caller holds."""
+        """The state as stored. Every expiry judgment under the lock uses self.moment, as write's pruning does."""
+        self.moment = time.time()
         path = os.path.join(self.directory, "state.json")
         try:
             fd = open_state_file(path, os.O_RDONLY)
         except FileNotFoundError:
             return {"origins": {}}
         with os.fdopen(fd, "rb") as handle:
-            data = parse_state(handle.read(), path)
-        moment = time.time()
-        for entry in data["origins"].values():
-            for name in ("credential", "pending"):
-                if name in entry and entry[name]["expiresAt"] <= moment:
-                    del entry[name]
-        return data
+            return parse_state(handle.read(), path)
 
     def write(self, data: dict) -> None:
         origins = data["origins"]
-        for key in [key for key, entry in origins.items() if not entry]:
-            del origins[key]
+        for key in list(origins):
+            entry = origins[key]
+            for name in ("credential", "pending"):
+                if name in entry and entry[name]["expiresAt"] <= self.moment:
+                    del entry[name]
+            if not entry:
+                del origins[key]
         temporary = os.path.join(self.directory, "state.json.tmp")
         try:
             info = os.lstat(temporary)
@@ -536,7 +538,7 @@ def cmd_login(args) -> int:
             raise Malformed("/api/auth/device")
         check_addresses(uri, complete, user_code)
         sign_in = secrets.token_hex(12)
-        moment = time.time()
+        moment = store.moment
         entry_of(data)["pending"] = {"signIn": sign_in, "deviceCode": device_code, "userCode": user_code,
                                      "verificationUri": uri, "verificationUriComplete": complete,
                                      "expiresAt": moment + lifetime, "interval": interval,
@@ -553,15 +555,12 @@ def login_wait(sign_in: str) -> int:
         with Store() as store:
             data = store.read()
             entry = entry_of(data)
-            moment = time.time()
+            moment = store.moment
             credential, pending = entry.get("credential"), entry.get("pending")
             if credential and credential["signIn"] == sign_in and credential["expiresAt"] > moment:
                 emit({"status": "approved", "origin": origin().text})
                 return DONE
             if not pending or pending["signIn"] != sign_in or pending["expiresAt"] <= moment:
-                if pending and pending["signIn"] == sign_in:
-                    del entry["pending"]
-                    store.write(data)
                 emit({"status": "ended"})
                 return FAILED
             delay = pending["nextPollAt"] - moment
@@ -588,7 +587,7 @@ def login_wait(sign_in: str) -> int:
                         raise Malformed("/api/auth/device/token") from None
                     if expires.tzinfo is None:
                         raise Malformed("/api/auth/device/token")
-                    if expires.timestamp() <= time.time():
+                    if expires.timestamp() <= moment:
                         raise Failure("the server returned a credential that has already expired; it was not stored")
                     entry["credential"] = {"token": token, "expiresAt": expires.timestamp(), "signIn": sign_in}
                     del entry["pending"]
@@ -637,7 +636,7 @@ def cmd_logout(args) -> int:
 def signed_in(account: str | None) -> tuple[str, dict]:
     with Store() as store:
         credential = entry_of(store.read()).get("credential")
-    if credential is None or credential["expiresAt"] <= time.time():
+    if credential is None or credential["expiresAt"] <= store.moment:
         raise Failure("not signed in: run login", next="login")
     token = credential["token"]
     if not B64TOKEN.fullmatch(token):
@@ -954,7 +953,6 @@ def put(upload: Upload) -> None:
         if upload.add_length:
             conn.putheader("Content-Length", str(entry.size))
         conn.endheaders()
-        # http.client writes a reader in blocks, so the socket timeout bounds a block, not the whole file.
         conn.send(io.BytesIO(data))
         response = conn.getresponse()
         response.read(1 << 16)
