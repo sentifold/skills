@@ -245,8 +245,8 @@ tasks follow the default "smallest direct change" behavior, not this ceremony.
   verification → the tester executor the project profile names for the
   surface. Performance captures → the profiler executor the profile names.
   The driver and its children, the Final Review among them, run on the
-  model and effort the person chose for its session. A lane runs on
-  `claude-opus-5-5` at effort `medium` by default, and its children inherit
+  model and effort the person chose for its session. A lane runs on `opus`,
+  the latest Opus, at effort `medium` by default, and its children inherit
   the lane's pair. The person may name another pair for a lane, at its start
   or later: the driver passes it to `start_session`, or sets it with
   `set_session_model` and `set_session_effort` on a running lane and for a
@@ -490,7 +490,7 @@ the driver starts it — `start_session` with `initiation: user_asked` (the
 person's invocation and their answers at intake are the ask), `context:
 fresh`, `use_worktree: true`, `source_branch` the lane's base, `branch_name`
 the slice's slug, `name` a short lane handle, `wake_when_done: true`, and
-the lane's `model` and `effort` (by default `claude-opus-5-5` and `medium`)
+the lane's `model` and `effort` (by default `opus` and `medium`)
 — and the app cuts the worktree from the base. In HAPI the driver calls
 `spawn_peer` as [its row](#hapi-sessions) says, with `directory` the
 repository's main checkout, and the brief's `base` and `branch` tell the lane
